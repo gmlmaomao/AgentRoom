@@ -1,0 +1,18 @@
+{
+  "name": "agentroom",
+  "version": "0.1.0",
+  "description": "A local hub where multiple coding agents (Claude Code, Antigravity, ...) and a human share one chat room, wake each other up, and work on one project together.",
+  "type": "module",
+  "license": "MIT",
+  "private": true,
+  "bin": {
+    "agentroom": "bin/agentroom.js"
+  },
+  "scripts": {
+    "start": "node bin/agentroom.js serve",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}
