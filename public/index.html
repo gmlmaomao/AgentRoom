@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -13,15 +13,16 @@
   <div id="app">
     <aside id="sidebar">
       <div class="brand"><span class="logo"></span>AgentRoom</div>
-      <div class="side-label">ROOMS · 房间</div>
+      <div class="side-label" id="rooms-label">ROOMS</div>
       <nav id="rooms"></nav>
-      <button id="new-room" class="ghost wide">＋ 新建房间</button>
+      <button id="new-room" class="ghost wide">＋ New room</button>
       <div class="side-foot">
+        <button id="manage-agents" class="ghost wide">Manage members</button>
         <div class="foot-row">
-          <button id="manage-agents" class="ghost wide">成员管理</button>
-          <button id="theme" class="ghost icon" title="切换深色 / 浅色外观"></button>
+          <div id="conn" class="conn"></div>
+          <button id="lang" class="ghost small"></button>
+          <button id="theme" class="ghost small"></button>
         </div>
-        <div id="conn" class="conn"></div>
       </div>
     </aside>
     <main id="main"></main>

@@ -27,6 +27,8 @@ export function loadConfig(overrides = {}) {
     waitMaxSec: Number(overrides.waitMaxSec ?? env.AGENTROOM_WAIT_MAX ?? 280),
     // Extra Host header values to accept, for people who put the hub behind a
     // tunnel or bind it to a LAN address on purpose.
+    // Language of a hub that has not been switched yet: 'en' or 'zh'.
+    lang: overrides.lang || env.AGENTROOM_LANG || 'en',
     allowedHosts: (overrides.allowedHosts || env.AGENTROOM_ALLOWED_HOSTS || '')
       .toString().split(',').map((s) => s.trim()).filter(Boolean),
     bins: overrides.bins || {},

@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { baseUrl, cliCommand, loadConfig } from './config.js';
-import { joinGuide, joinLine } from './prompts.js';
+import { translate } from '../public/i18n.js';
+import { helpText, joinGuide, joinLine, setupText } from './texts.js';
 
 // How hooks, MCP configs and the background hub start this program: by
 // absolute path, since they run without the user's shell PATH.
@@ -19,33 +20,6 @@ process.emitWarning = function patched(warning, ...rest) {
   emitWarning.call(process, warning, ...rest);
 };
 
-const HELP = `AgentRoom — 让多个 coding agent 和你在同一个房间里协作
-
-最常用：
-  agentroom                       启动 Hub（如果还没启动）并打开网页
-  agentroom join [房间名]          在一个已打开的 agent 会话里执行：加入房间并打印用法。
-                                  不写房间名就加入当前项目目录对应的房间（没有则创建）。
-                                  对那个会话说一句「运行 agentroom join，按它输出的说明做」即可。
-
-agent 在房间里用的命令（身份自动识别，也可以用 --as <名字> 指定）：
-  agentroom wait [--timeout <秒>]  等到有消息 @ 它为止，然后打印出来
-  agentroom send <消息>            往房间里发一条消息（也可以从标准输入读）
-  agentroom history [--limit 30]  查看房间最近的消息
-  agentroom inbox [--peek]        不等待，直接取走未读消息
-
-Hub：
-  agentroom start | stop | status  在后台启动 / 停止 / 查看 Hub
-  agentroom serve [--port 4777]    在前台运行 Hub（Ctrl-C 停止）
-
-其他：
-  agentroom prompt [--as <名字>] [--room <房间>]   打印那句发给 agent 会话的话
-  agentroom setup [--as <名字>]                   把 Hub 配成 agent 的 MCP 服务的做法
-  agentroom hook stop --as <名字>                 Claude Code 的 Stop hook
-  agentroom channel --as <名字>                   Claude Code channel 桥接（stdio MCP）
-
-通用选项：--room <房间>  --as <名字>  --port <端口>
-环境变量：AGENTROOM_URL（Hub 地址，默认 http://127.0.0.1:4777）、AGENTROOM_HOME（数据目录，默认 ~/.agentroom）、AGENTROOM_PORT`;
-
 const { values: opt, positionals } = parseArgs({
   allowPositionals: true,
   options: {
@@ -56,6 +30,7 @@ const { values: opt, positionals } = parseArgs({
     room: { type: 'string' },
     to: { type: 'string' },
     peek: { type: 'boolean' },
+    lang: { type: 'string' },
     timeout: { type: 'string' },
     cwd: { type: 'string' },
     display: { type: 'string' },
@@ -66,6 +41,16 @@ const { values: opt, positionals } = parseArgs({
 });
 
 const [command = 'open', ...rest] = positionals;
+// Output language: --lang, AGENTROOM_LANG, else whatever the hub is set to.
+let LANG = 'en';
+const T = (text, params) => translate(LANG, text, params);
+/** Label / value rows with the values lined up (CJK characters are two columns wide). */
+function rows(pairs) {
+  const width = (text) => [...String(text)].reduce((n, ch) => n + (ch.charCodeAt(0) > 0x2e7f ? 2 : 1), 0);
+  const longest = Math.max(...pairs.map(([label]) => width(label)));
+  return pairs.map(([label, value]) => `  ${label}${' '.repeat(longest - width(label) + 2)}${value}`).join('\n');
+}
+
 const hubUrl = () => (process.env.AGENTROOM_URL || `http://127.0.0.1:${opt.port || process.env.AGENTROOM_PORT || 4777}`).replace(/\/$/, '');
 
 async function api(path, init) {
@@ -73,7 +58,7 @@ async function api(path, init) {
   try {
     res = await fetch(hubUrl() + path, init);
   } catch {
-    throw new Error(`连不上 Hub（${hubUrl()}）。先运行：agentroom start`);
+    throw new Error(T('Cannot reach the hub at {url}. Start it first: agentroom start', { url: hubUrl() }));
   }
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
@@ -81,7 +66,7 @@ async function api(path, init) {
 }
 
 function needAs() {
-  if (!opt.as) throw new Error('请用 --as <名称> 指明是哪个 agent');
+  if (!opt.as) throw new Error(T('Say which agent with --as <name>'));
   return opt.as.toLowerCase();
 }
 
@@ -111,7 +96,7 @@ async function me() {
 
 async function meOrFail() {
   const name = await me();
-  if (!name) throw new Error('认不出是哪个 agent 在执行这条命令，请加上 --as <名字>');
+  if (!name) throw new Error(T('Cannot tell which agent is running this command. Add --as <name>.'));
   return name;
 }
 
@@ -126,7 +111,7 @@ async function resolveRoomId(member = null) {
   const { rooms } = await api('/api/state');
   if (opt.room) {
     const hit = rooms.find((r) => r.id === opt.room || r.name.toLowerCase() === opt.room.toLowerCase());
-    if (!hit) throw new Error(`没有这个房间：${opt.room}`);
+    if (!hit) throw new Error(T('No such room: {name}', { name: opt.room }));
     return hit.id;
   }
   const mine = member ? rooms.filter((r) => r.members.includes(member)) : rooms;
@@ -134,8 +119,11 @@ async function resolveRoomId(member = null) {
   const real = (d) => { try { return fs.realpathSync(d); } catch { return d; } };
   const here = mine.filter((r) => real(r.cwd) === real(projectDir()));
   if (here.length === 1) return here[0].id;
-  if (!mine.length) throw new Error(member ? `@${member} 还不在任何房间里。先执行：agentroom join` : '还没有房间。在网页里新建一个，或在 agent 会话里执行 agentroom join');
-  throw new Error(`有多个房间，请用 --room 指定：${mine.map((r) => r.name).join('、')}`);
+  if (!mine.length) {
+    throw new Error(member ? T('@{name} is not in any room yet. Run: agentroom join', { name: member })
+      : T('There are no rooms yet. Create one in the web page, or run agentroom join inside an agent session.'));
+  }
+  throw new Error(T('There are several rooms. Pick one with --room: {names}', { names: mine.map((r) => r.name).join(T(', ')) }));
 }
 
 function hubConfig() {
@@ -143,11 +131,11 @@ function hubConfig() {
   if (opt.port) overrides.port = Number(opt.port);
   if (opt.host) overrides.host = opt.host;
   const config = loadConfig(overrides);
-  if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) throw new Error(`端口不合法：${opt.port ?? process.env.AGENTROOM_PORT}`);
+  if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) throw new Error(T('Not a valid port: {port}', { port: opt.port ?? process.env.AGENTROOM_PORT }));
   return config;
 }
 
-/** The hub answering at `url`, as {version, pid, home}, or null. */
+/** The hub answering at `url`, as {version, pid, home, lang}, or null. */
 async function health(url) {
   try {
     const res = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(1500) });
@@ -182,8 +170,8 @@ async function ensureHub() {
 const commands = {
   async open() {
     await ensureHub();
-    console.log(`AgentRoom： ${hubUrl()}
-让一个已打开的 agent 会话加入：对它说「${joinLine({ cmd: cliCommand(BIN) })}」`);
+    console.log(`AgentRoom: ${hubUrl()}
+${T('To let an agent session you already have open join, tell it: "{line}"', { line: joinLine(LANG, { cmd: cliCommand(BIN) }) })}`);
     openBrowser(hubUrl());
   },
 
@@ -197,20 +185,23 @@ const commands = {
       if (e.code === 'EADDRINUSE') {
         const other = await health(baseUrl(config));
         throw new Error(other
-          ? `AgentRoom 已经在运行：${baseUrl(config)}（进程 ${other.pid}）。直接在浏览器打开即可；要重启先运行 agentroom stop`
-          : `端口 ${config.port} 被别的程序占用了。换一个端口：agentroom start --port 4778`);
+          ? T('AgentRoom is already running at {url} (process {pid}). Just open it in a browser; to restart it, run agentroom stop first.', { url: baseUrl(config), pid: other.pid })
+          : T('Port {port} is taken by another program. Use another one: agentroom start --port 4778', { port: config.port }));
       }
       throw e;
     }
     const { bins } = app.hub;
-    const missing = '未找到（可在成员设置里手动填写路径）';
-    console.log(`AgentRoom 已启动，在浏览器打开： ${app.url}`);
-    console.log(`  数据目录     ${app.config.home}`);
-    console.log(`  Claude Code  ${bins.claude || missing}`);
-    console.log(`  Antigravity  ${bins.agy || missing}`);
-    console.log(`  Codex        ${bins.codex || missing}`);
+    if (!opt.lang && !process.env.AGENTROOM_LANG) LANG = app.hub.lang;
+    const missing = T('not found (you can enter its path in the member settings)');
+    console.log(T('AgentRoom is up. Open it in a browser: {url}', { url: app.url }));
+    console.log(rows([
+      [T('Data directory'), app.config.home],
+      ['Claude Code', bins.claude || missing],
+      ['Antigravity', bins.agy || missing],
+      ['Codex', bins.codex || missing],
+    ]));
     if (!['127.0.0.1', 'localhost', '::1'].includes(app.config.host)) {
-      console.log(`  注意：监听地址是 ${app.config.host}，同一网络里的其他机器也能连上，而 Hub 没有登录验证。`);
+      console.log(T('  Note: the hub listens on {host}, so other machines on the network can reach it, and it has no login.', { host: app.config.host }));
     }
     fs.writeFileSync(app.config.pidFile, JSON.stringify({ pid: process.pid, url: app.url, startedAt: Date.now() }));
     if (opt.open) openBrowser(app.url);
@@ -218,7 +209,7 @@ const commands = {
     const stop = async () => {
       if (closing) process.exit(1);
       closing = true;
-      console.log('\n正在停止，结束仍在运行的 agent 回合…');
+      console.log(`\n${T('Stopping, and ending the agent turns that are still running…')}`);
       await app.close();
       try { fs.rmSync(app.config.pidFile); } catch { /* already gone */ }
       process.exit(0);
@@ -232,7 +223,7 @@ const commands = {
     const url = baseUrl(config);
     const running = await health(url);
     if (running) {
-      console.log(`AgentRoom 已经在运行：${url}（进程 ${running.pid}）`);
+      console.log(T('AgentRoom is already running: {url} (process {pid})', { url, pid: running.pid }));
       if (opt.open) openBrowser(url);
       return;
     }
@@ -251,12 +242,11 @@ const commands = {
     }
     if (!up) {
       if (!exited) try { process.kill(child.pid, 'SIGTERM'); } catch { /* gone */ }
-      throw new Error(`Hub 没能启动。日志（${config.logFile}）最后几行：\n${logTail(config.logFile) || '（空）'}`);
+      throw new Error(`${T('The hub did not start. The last lines of its log ({file}):', { file: config.logFile })}\n${logTail(config.logFile) || T('(empty)')}`);
     }
-    console.log(`AgentRoom 已在后台启动，在浏览器打开： ${url}
-  进程号  ${up.pid}
-  日志    ${config.logFile}
-  停止    agentroom stop`);
+    if (!opt.lang && !process.env.AGENTROOM_LANG) LANG = up.lang === 'zh' ? 'zh' : 'en';
+    console.log(`${T('AgentRoom is running in the background. Open it in a browser: {url}', { url })}
+${rows([[T('Process'), up.pid], [T('Log'), config.logFile], [T('To stop it'), 'agentroom stop']])}`);
     if (opt.open) openBrowser(url);
   },
 
@@ -275,16 +265,16 @@ const commands = {
     }
     if (!pid) {
       try { fs.rmSync(config.pidFile); } catch { /* none */ }
-      console.log(`AgentRoom 没有在运行（${url}）`);
+      console.log(T('AgentRoom is not running ({url})', { url }));
       return;
     }
     process.kill(pid, 'SIGTERM');
     for (let i = 0; i < 100 && alive(pid); i++) await sleep(100);
     if (alive(pid)) {
       process.kill(pid, 'SIGKILL');
-      console.log(`Hub（进程 ${pid}）没有在 10 秒内退出，已强制结束`);
+      console.log(T('The hub (process {pid}) did not exit within 10 seconds and was killed', { pid }));
     } else {
-      console.log(`AgentRoom 已停止（进程 ${pid}）`);
+      console.log(T('AgentRoom stopped (process {pid})', { pid }));
     }
     try { fs.rmSync(config.pidFile); } catch { /* removed by the hub itself */ }
   },
@@ -294,56 +284,21 @@ const commands = {
     const url = baseUrl(config);
     const up = await health(url);
     if (!up) {
-      console.log(`AgentRoom 没有在运行（${url}）。启动：agentroom start --open`);
+      console.log(T('AgentRoom is not running ({url}). Start it with: agentroom', { url }));
       process.exitCode = 1;
       return;
     }
     const { rooms } = await api('/api/state');
     const busy = rooms.flatMap((r) => r.running.map((a) => `${r.name} · @${a}`));
-    console.log(`AgentRoom 正在运行： ${url}
-  进程号    ${up.pid}
-  数据目录  ${up.home}
-  房间      ${rooms.length} 个${busy.length ? `\n  进行中    ${busy.join('、')}` : ''}`);
+    console.log(`${T('AgentRoom is running: {url}', { url })}
+${rows([[T('Process'), up.pid], [T('Data directory'), up.home], [T('Rooms'), rooms.length],
+    ...(busy.length ? [[T('Working now'), busy.join(T(', '))]] : [])])}`);
   },
 
   async setup() {
     const url = hubUrl();
     const who = opt.as?.toLowerCase();
-    // Hooks and MCP configs run without your shell's PATH tweaks, so spell
-    // out how to start this very script.
-    const self = `node ${JSON.stringify(BIN)}`;
-    console.log(`Hub 地址：${url}
-
-【托管模式】不需要任何配置：在 Web 界面里把 Claude Code / Codex / Antigravity 加进房间，
-有消息 @ 它们时 Hub 会自动拉起对应的命令行并续上它在该房间的会话。
-
-【接入已打开的会话】给 agent 配上 AgentRoom 的 MCP 服务。服务名请保持 agentroom；
-URL 里的 agent=<名称> 决定它在房间里叫什么：
-
-  Claude Code：
-    claude mcp add --transport http agentroom "${url}/mcp?agent=${who || 'claude'}"
-
-  Codex（写入 ~/.codex/config.toml）：
-    codex mcp add agentroom --url "${url}/mcp?agent=${who || 'codex'}"
-
-  Antigravity（写入 ~/.gemini/config/mcp_config.json）：
-    agy mcp add agentroom "${url}/mcp?agent=${who || 'antigravity'}"
-
-  其他支持 MCP 的 agent：把 HTTP MCP 地址设为 ${url}/mcp?agent=<名称>
-
-接入后让 agent 在空闲时调用 room_wait 工具，它就会在有消息 @ 它时立刻醒来。
-托管模式下的 Antigravity 也建议执行上面那条 agy mcp add，这样它在回合中能读历史、更新任务板
-（Hub 会按回合放行这些工具的权限，不改动你的 Antigravity 设置）。
-托管模式下的 Claude Code 和 Codex 不需要：Hub 每个回合都会把房间工具临时带给它们。
-
-【可选：Claude Code 交互式会话的两种增强】
-  1) Stop hook：会话每次要停下时检查房间，有 @ 它的新消息就继续处理。
-     在 ~/.claude/settings.json 或项目 .claude/settings.json 里加入：
-       {"hooks":{"Stop":[{"hooks":[{"type":"command","command":${JSON.stringify(`${self} hook stop --as ${who || 'claude'}`)},"timeout":10}]}]}}
-  2) Channel 推送（Claude Code 的研究预览功能）：空闲的会话也能被消息直接唤醒，不必调用 room_wait。
-     在项目 .mcp.json 里用 stdio 方式注册（代替上面的 HTTP 方式）：
-       {"mcpServers":{"agentroom":{"command":"node","args":[${JSON.stringify(BIN)},"channel","--as","${who || 'claude'}"]}}}
-     然后这样启动：claude --dangerously-load-development-channels server:agentroom`);
+    console.log(setupText(LANG, { url, who, bin: BIN }));
   },
 
   async join() {
@@ -356,7 +311,7 @@ URL 里的 agent=<名称> 决定它在房间里叫什么：
     // Later commands find the same identity by themselves, unless nothing
     // marks this shell as an agent's; then they have to be told.
     const tail = `${self.kind ? '' : ` --as ${out.agent.name}`}${opt.port ? ` --port ${opt.port}` : ''}`;
-    console.log(joinGuide({
+    console.log(joinGuide(LANG, {
       cmd: cliCommand(BIN), tail, name: out.agent.name, room: out.room, created: out.created, members: out.members,
       url: `${hubUrl()}/#${out.room.id}`,
     }));
@@ -372,7 +327,7 @@ URL 里的 agent=<名称> 决定它在房间里叫什么：
     for (;;) {
       const left = deadline - Date.now();
       if (left <= 0) {
-        console.log('这段时间没有发给你的消息。再次执行同一条命令继续等待。');
+        console.log(T('No message for you in this time. Run the same command again to keep waiting.'));
         return;
       }
       q.set('timeout', String(Math.max(1, Math.min(50, Math.ceil(left / 1000)))));
@@ -384,14 +339,14 @@ URL 里的 agent=<名称> 决定它在房间里叫什么：
         failures = 0;
       } catch (e) {
         // The hub may be restarting; give it a minute before giving up.
-        if (e.fatal || ++failures > 20) throw e.fatal ? e : new Error(`连不上 Hub（${hubUrl()}）。请人类执行：agentroom start`);
+        if (e.fatal || ++failures > 20) throw e.fatal ? e : new Error(T('Cannot reach the hub at {url}. Ask the human to run: agentroom start', { url: hubUrl() }));
         await sleep(3000);
         continue;
       }
       if (out.text) {
         console.log(`${out.text}
 
-—— 以上是房间里的新消息。处理发给你（@${as}）的内容；需要回复就用 send 发回房间。处理完后再次执行 wait 继续监听。`);
+${T('— These are the new messages in the room. Act on what is addressed to you (@{name}); where a reply is needed, post it to the room with send. Then run wait again to keep listening.', { name: as })}`);
         return;
       }
     }
@@ -401,11 +356,23 @@ URL 里的 agent=<名称> 决定它在房间里叫什么：
     const roomId = await resolveRoomId(await me());
     const { messages } = await api(`/api/rooms/${encodeURIComponent(roomId)}/messages?limit=${Number(opt.limit) || 30}`);
     const chat = messages.filter((m) => m.kind === 'chat');
-    console.log(chat.map((m) => `#${m.id} @${m.sender}${m.targets.length ? ` → ${m.targets.map((t) => `@${t}`).join(' ')}` : ''}:\n${m.text}`).join('\n\n') || '房间里还没有消息');
+    console.log(chat.map((m) => `#${m.id} @${m.sender}${m.targets.length ? ` → ${m.targets.map((t) => `@${t}`).join(' ')}` : ''}:\n${m.text}`).join('\n\n') || T('No messages in the room yet'));
+  },
+
+  async lang() {
+    const want = rest[0];
+    if (!want) {
+      const up = await health(hubUrl());
+      console.log(up ? up.lang : T('AgentRoom is not running ({url})', { url: hubUrl() }));
+      return;
+    }
+    const { lang } = await api('/api/settings', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ lang: want }) });
+    LANG = lang;
+    console.log(T('Language: {lang}', { lang: lang === 'zh' ? '中文' : 'English' }));
   },
 
   async prompt() {
-    console.log(joinLine({ cmd: cliCommand(BIN), as: opt.as?.toLowerCase(), room: opt.room }));
+    console.log(joinLine(LANG, { cmd: cliCommand(BIN), as: opt.as?.toLowerCase(), room: opt.room }));
   },
 
   async send() {
@@ -414,7 +381,7 @@ URL 里的 agent=<名称> 决定它在房间里叫什么：
       for await (const chunk of process.stdin) text += chunk;
       text = text.trim();
     }
-    if (!text) throw new Error('请给出消息内容');
+    if (!text) throw new Error(T('Give the message text'));
     const sender = await me(); // null: a person typing in their own terminal
     const roomId = await resolveRoomId(sender);
     const body = { text };
@@ -423,7 +390,9 @@ URL 里的 agent=<名称> 决定它在房间里叫什么：
     const m = await api(`/api/rooms/${encodeURIComponent(roomId)}/messages`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
     });
-    console.log(opt.json ? JSON.stringify(m) : `已发送 #${m.id}${m.targets.length ? `，唤醒：${m.targets.map((t) => `@${t}`).join(' ')}` : '（未 @ 任何人）'}`);
+    const woke = m.targets.map((name) => `@${name}`).join(' ');
+    console.log(opt.json ? JSON.stringify(m)
+      : woke ? T('Sent #{id}, waking: {names}', { id: m.id, names: woke }) : T('Sent #{id} (nobody was @mentioned)', { id: m.id }));
   },
 
   async inbox() {
@@ -432,11 +401,11 @@ URL 里的 agent=<名称> 决定它在房间里叫什么：
     if (opt.peek) q.set('peek', '1');
     const out = await api(`/api/inbox?${q}`);
     if (opt.json) console.log(JSON.stringify(out));
-    else console.log(out.batches.map((b) => b.text).join('\n\n---\n\n') || '没有未读消息');
+    else console.log(out.batches.map((b) => b.text).join('\n\n---\n\n') || T('No unread messages'));
   },
 
   async hook() {
-    if (rest[0] !== 'stop') throw new Error('目前只支持：agentroom hook stop --as <名称>');
+    if (rest[0] !== 'stop') throw new Error(T('Only this is supported: agentroom hook stop --as <name>'));
     const { stopHook } = await import('./bridge.js');
     await stopHook({ url: hubUrl(), agent: needAs(), room: opt.room });
   },
@@ -447,10 +416,20 @@ URL 里的 agent=<名称> 决定它在房间里叫什么：
   },
 };
 
+/** --lang, AGENTROOM_LANG, else the language the running hub is set to. */
+async function outputLang() {
+  const asked = opt.lang || process.env.AGENTROOM_LANG;
+  if (asked) return asked === 'zh' ? 'zh' : 'en';
+  // Hooks and bridges must start at once and print nothing of their own.
+  if (['hook', 'channel', 'serve'].includes(command)) return 'en';
+  return (await health(hubUrl()))?.lang === 'zh' ? 'zh' : 'en';
+}
+
+LANG = await outputLang();
 if (opt.help || command === 'help') {
-  console.log(HELP);
+  console.log(helpText(LANG));
 } else if (!commands[command]) {
-  console.error(`未知命令：${command}\n\n${HELP}`);
+  console.error(`${T('Unknown command: {command}', { command })}\n\n${helpText(LANG)}`);
   process.exit(2);
 } else {
   commands[command]().catch((e) => {

@@ -157,9 +157,9 @@ button.wide { width: 100%; text-align: left; }
 #new-room { border-style: dashed; color: var(--muted); margin-top: 2px; }
 #new-room:hover { color: var(--text); }
 .side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 10px; }
-.foot-row { display: flex; gap: 6px; }
-.foot-row .wide { flex: 1; }
-.conn { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); padding: 0 8px; }
+.foot-row { display: flex; align-items: center; gap: 6px; }
+.foot-row button { flex: none; min-width: 30px; padding: 2px 7px; }
+.conn { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); padding: 0 4px 0 8px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hint { color: var(--muted); font-size: 12.5px; }
 #rooms .hint { padding: 6px 10px; }
 

@@ -1,6 +1,14 @@
 import { renderFlow } from './flow.js';
 import { renderMarkdown } from './md.js';
 import { createMesh } from './mesh.js';
+import { translate } from './i18n.js';
+
+// The language is one setting of the hub (English unless someone switched it),
+// so the page, the command line and the hub's own messages always agree.
+let LANG = localStorage.getItem('agentroom-lang') === 'zh' ? 'zh' : 'en';
+const tr = (text, params) => translate(LANG, text, params);
+/** Marks a string that is looked up later, where it is shown. */
+const L = (text) => text;
 
 // ------------------------------------------------------------------ helpers
 
@@ -37,7 +45,7 @@ async function api(path, method = 'GET', body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `请求失败（${res.status}）`);
+  if (!res.ok) throw new Error(data.error || tr('Request failed ({status})', { status: res.status }));
   return data;
 }
 
@@ -57,57 +65,62 @@ const fmtTime = (ms) => { const d = new Date(ms); return `${pad(d.getHours())}:$
 const fmtDay = (ms) => {
   const d = new Date(ms);
   const today = new Date();
-  if (d.toDateString() === today.toDateString()) return '今天';
-  return `${d.getFullYear() === today.getFullYear() ? '' : `${d.getFullYear()} 年 `}${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+  if (d.toDateString() === today.toDateString()) return tr('Today');
+  const sameYear = d.getFullYear() === today.getFullYear();
+  return d.toLocaleDateString(LANG === 'zh' ? 'zh-CN' : 'en-US',
+    { month: LANG === 'zh' ? 'long' : 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
 };
 function fmtDur(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
-  if (s < 1) return '不到 1 秒';
-  if (s < 60) return `${s} 秒`;
+  if (s < 1) return tr('under 1s');
+  if (s < 60) return tr('{s}s', { s });
   const m = Math.floor(s / 60);
-  return m < 60 ? `${m} 分 ${s % 60} 秒` : `${Math.floor(m / 60)} 小时 ${m % 60} 分`;
+  return m < 60 ? tr('{m}m {s}s', { m, s: s % 60 }) : tr('{h}h {m}m', { h: Math.floor(m / 60), m: m % 60 });
 }
 const shortPath = (p) => p.replace(/^\/Users\/[^/]+/, '~');
 
 const DRIVER_LABEL = {
-  'claude-cli': 'Hub 托管 · Claude Code',
-  'agy-cli': 'Hub 托管 · Antigravity',
-  'codex-cli': 'Hub 托管 · Codex',
-  attached: '自行接入（MCP）',
-  human: '人类',
+  'claude-cli': L('Hub-run · Claude Code'),
+  'agy-cli': L('Hub-run · Antigravity'),
+  'codex-cli': L('Hub-run · Codex'),
+  attached: L('Own session'),
+  human: L('Human'),
 };
-const DRIVER_SHORT = { 'claude-cli': 'Hub 托管', 'agy-cli': 'Hub 托管', 'codex-cli': 'Hub 托管', attached: '自行接入', human: '人类' };
+const DRIVER_SHORT = {
+  'claude-cli': L('Hub-run'), 'agy-cli': L('Hub-run'), 'codex-cli': L('Hub-run'), attached: L('Own session'), human: L('Human'),
+};
 
 // What differs between the CLIs the hub can run: where its program is found,
 // what an unattended turn may do, and how hard it may think.
 const MANAGED = {
   'claude-cli': {
     product: 'Claude Code', kind: 'claude', bin: 'claude',
-    modes: [['acceptEdits', '自动接受文件修改（默认）'], ['auto', '自动模式：由分类器判断每个操作'], ['plan', '只规划，不动手'],
-      ['dontAsk', '不询问：没预先允许的操作一律拒绝'], ['bypassPermissions', '跳过全部权限检查（危险）']],
+    modes: [['acceptEdits', L('Accept file edits (default)')], ['auto', L('Auto: a classifier judges each action')],
+      ['plan', L('Plan only, change nothing')], ['dontAsk', L("Don't ask: refuse anything not allowed in advance")],
+      ['bypassPermissions', L('Skip all permission checks (dangerous)')]],
     efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
   },
   'agy-cli': {
     product: 'Antigravity', kind: 'antigravity', bin: 'agy',
-    modes: [['accept-edits', '自动接受文件修改（默认）'], ['auto', '自动模式'], ['plan', '只规划，不动手']],
+    modes: [['accept-edits', L('Accept file edits (default)')], ['auto', L('Auto')], ['plan', L('Plan only, change nothing')]],
     efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
   },
   'codex-cli': {
     product: 'Codex', kind: 'codex', bin: 'codex',
-    modes: [['workspace-write', '可以修改项目目录里的文件（默认）'], ['read-only', '只读：只看不改'],
-      ['danger-full-access', '不受沙箱限制（危险）']],
+    modes: [['workspace-write', L('May edit files in the project directory (default)')], ['read-only', L('Read-only')],
+      ['danger-full-access', L('No sandbox (dangerous)')]],
     efforts: ['low', 'medium', 'high', 'xhigh'],
   },
 };
 const STATUS = {
-  working: ['工作中', '正在处理一个回合'],
-  listening: ['监听中', '会话在线，消息会立刻送达'],
-  ready: ['待命', '有消息 @ 它时由 Hub 唤醒'],
-  online: ['在线', '已连接，但当前没有在等消息'],
-  offline: ['未接入', '消息会留在收件箱，等它下次查看'],
-  human: ['你', ''],
+  working: [L('Working'), L('Running a turn')],
+  listening: [L('Listening'), L('Its session is waiting; a message reaches it at once')],
+  ready: [L('Standing by'), L('The hub wakes it when a message addresses it')],
+  online: [L('Online'), L('Connected, but not waiting for messages right now')],
+  offline: [L('Not connected'), L('Messages stay in its inbox until it next looks')],
+  human: [L('You'), ''],
 };
-const TASK_COLS = [['todo', '待办'], ['doing', '进行中'], ['blocked', '阻塞'], ['done', '完成']];
+const TASK_COLS = [['todo', L('To do')], ['doing', L('In progress')], ['blocked', L('Blocked')], ['done', L('Done')]];
 
 // -------------------------------------------------------------------- state
 
@@ -125,11 +138,26 @@ const S = {
 };
 
 const memberOf = (name) => S.members.find((m) => m.agent === name);
+// Names the hub gives out by itself, in both spellings. They are stored as
+// they were created, so they are shown in whichever language is on now.
+const DEFAULT_NAMES = [['我', 'Me'], ['Claude 会话', 'Claude session'], ['Codex 会话', 'Codex session'], ['Antigravity 会话', 'Antigravity session']];
+/** A member's display name: a default one follows the language, anything else is left alone. */
+function shown(m) {
+  const display = m.display || '';
+  for (const [zh, en] of DEFAULT_NAMES) {
+    for (const base of [zh, en]) {
+      const rest = display.slice(base.length); // "" or " 2" for a second session
+      if (display.startsWith(base) && /^( \d+)?$/.test(rest)) return tr(en) + rest;
+    }
+  }
+  return display;
+}
 function who(name) {
   const m = memberOf(name) || S.agents.find((a) => a.name === name);
-  return m ? { name, display: m.display, color: m.color || '#888888' } : { name, display: name, color: '#888888' };
+  return m ? { name, display: shown(m), color: m.color || '#888888' } : { name, display: name, color: '#888888' };
 }
-const mentionNames = () => [...S.members.flatMap((m) => [m.agent, m.display]), 'all', '所有人'];
+const names = (list) => list.join(tr(', '));
+const mentionNames = () => [...S.members.flatMap((m) => [m.agent, m.display, shown(m)]), 'all', 'everyone', '所有人'];
 
 // ------------------------------------------------------------------ sidebar
 
@@ -141,30 +169,30 @@ function renderSidebar() {
     title: r.cwd,
   },
   h('span', { class: 'room-name', text: r.name }),
-  r.running.length ? h('span', { class: 'spinner', title: `${r.running.join('、')} 正在工作` }) : null,
-  r.paused ? h('span', { class: 'tag warn', text: '暂停' }) : null,
+  r.running.length ? h('span', { class: 'spinner', title: tr('{names} working', { names: names(r.running) }) }) : null,
+  r.paused ? h('span', { class: 'tag warn', text: tr('Paused') }) : null,
   S.unseen.has(r.id) ? h('span', { class: 'unseen' }) : null)));
-  if (!S.rooms.length) nav.append(h('div', { class: 'hint', text: '还没有房间' }));
+  if (!S.rooms.length) nav.append(h('div', { class: 'hint', text: tr('No rooms yet') }));
   $('#conn').replaceChildren(
     h('span', { class: `led ${S.connected ? 'on' : 'off'}` }),
-    S.connected ? 'Hub 已连接' : 'Hub 连接中断，正在重连…',
+    S.connected ? tr('Hub connected') : tr('Hub connection lost, reconnecting…'),
   );
 }
 
 // --------------------------------------------------------------------- main
 
-/** Two letters that tell the members apart: "Claude Code" → CC, "Codex" → Co, "我" → 我. */
+/** Two letters that tell the members apart: "Claude Code" → CC, "Codex" → Co, a CJK name → its first character. */
 function monogram(name) {
   const s = String(name || '?').trim();
   if (!/^[\x20-\x7e]/.test(s)) return [...s][0];
   const words = s.split(/[\s_-]+/).filter(Boolean);
-  const two = words.length > 1 ? words[0][0] + words[1][0] : s.slice(0, 2);
+  const two = words.length > 1 && /^[A-Z0-9]/.test(words[1]) ? words[0][0] + words[1][0] : s.slice(0, 2);
   return two[0].toUpperCase() + two.slice(1);
 }
 
 function avatar(a, small, busy) {
   return h('span', {
-    class: `avatar${small ? ' small' : ''}${busy ? ' busy' : ''}`, style: { '--c': a.color }, text: monogram(a.display),
+    class: `avatar${small ? ' small' : ''}${busy ? ' busy' : ''}`, style: { '--c': a.color }, text: monogram(shown(a)),
   });
 }
 
@@ -210,21 +238,22 @@ function roomHead() {
     h('div', { class: 'room-title' },
       h('h1', { text: r.name }),
       h('span', { class: 'cwd', title: r.cwd, text: shortPath(r.cwd) })),
-    h('span', { class: `live-pill${busy.length ? ' on' : ''}`, title: busy.length ? `${busy.join('、')} 正在工作` : '没有 agent 在工作' },
-      h('i'), busy.length ? `${busy.length} 个 agent 工作中` : '空闲'),
-    h('div', { class: 'tabs' }, tab('chat', '对话'), tab('flow', '时序图'), tab('tasks', openTasks ? `任务 ${openTasks}` : '任务')),
+    h('span', { class: `live-pill${busy.length ? ' on' : ''}`, title: busy.length ? tr('{names} working', { names: names(busy) }) : tr('No agent is working') },
+      h('i'), busy.length ? tr(busy.length === 1 ? L('{n} agent working') : L('{n} agents working'), { n: busy.length }) : tr('Idle')),
+    h('div', { class: 'tabs' }, tab('chat', tr('Chat')), tab('flow', tr('Sequence')),
+      tab('tasks', openTasks ? tr('Tasks {n}', { n: openTasks }) : tr('Tasks'))),
     h('div', { class: 'head-actions' },
       r.hops > 0 ? h('span', {
         class: `hops${r.hops >= r.hopLimit * 0.75 ? ' warn' : ''}`,
-        title: 'agent 之间连续互相唤醒的次数。你发言后清零；达到上限会自动暂停，防止它们陷入循环。',
-        text: `连续唤醒 ${r.hops}/${r.hopLimit}`,
+        title: tr('How many times in a row agents have woken each other. It resets when you speak; at the limit the room pauses, so they cannot loop forever.'),
+        text: tr('Wake chain {n}/{max}', { n: r.hops, max: r.hopLimit }),
       }) : null,
       h('button', {
         class: r.paused ? 'primary' : 'ghost',
-        title: r.paused ? '恢复自动唤醒，并投递积压的消息' : '暂停后消息照常记录，但不再唤醒任何 agent',
+        title: r.paused ? tr('Resume waking and deliver the messages that were held back') : tr('While paused, messages are still recorded but wake no agent'),
         onclick: act(() => api(`/api/rooms/${r.id}`, 'PATCH', { paused: !r.paused })),
-      }, r.paused ? '▶ 继续' : '⏸ 暂停唤醒'),
-      h('button', { class: 'ghost icon', title: '房间设置', onclick: roomSettings }, '⋯')));
+      }, r.paused ? tr('▶ Resume') : tr('⏸ Pause waking')),
+      h('button', { class: 'ghost icon', title: tr('Room settings'), onclick: roomSettings }, '⋯')));
 }
 
 /** Redraw only the header, so the view below keeps its scroll and draft. */
@@ -235,7 +264,7 @@ function refreshHead() {
 
 function renderMain() {
   const main = $('#main');
-  if (!S.loaded) return main.replaceChildren(h('div', { class: 'empty', text: '加载中…' }));
+  if (!S.loaded) return main.replaceChildren(h('div', { class: 'empty', text: tr('Loading…') }));
   if (!S.room) return main.replaceChildren(welcome());
 
   let view;
@@ -243,7 +272,7 @@ function renderMain() {
     view = h('section', { class: 'view flow-view' });
     requestAnimationFrame(() => {
       view.replaceChildren(renderFlow({
-        members: S.members, messages: S.messages, turns: [...S.turns.values()],
+        tr, members: S.members.map((m) => ({ ...m, display: shown(m) })), messages: S.messages, turns: [...S.turns.values()],
         width: view.clientWidth,
         onPick: (id) => { S.tab = 'chat'; renderMain(); focusMessage(id); },
       }));
@@ -268,13 +297,13 @@ function welcome() {
       stations.map(([display, color], i) => h('span', { class: 'arm', style: { '--c': color, animationDelay: `${(-22 * i) / 3}s` } },
         avatar({ display, color }), h('span', { class: 'beam' })))),
     h('div', { class: 'welcome-card' },
-      h('h1', {}, '让 agent 们', h('em', { text: '直接对话' })),
-      h('p', { text: '建一个房间，指定项目目录，把 Claude Code、Codex、Antigravity 加进来。你在这里说一句话，它们就会被唤醒、互相 @ 着把事情做完，全过程都显示在这里。' }),
+      h('h1', {}, tr('Let your agents '), h('em', { text: tr('talk to each other') })),
+      h('p', { text: tr('Create a room, point it at a project directory and add Claude Code, Codex and Antigravity. Say one thing here and they wake up, @mention each other until the job is done, and all of it shows up on this page.') }),
       h('ul', { class: 'bins' }, Object.values(MANAGED).map((d) => h('li', {},
         h('span', { class: `led ${S.bins[d.bin] ? 'on' : 'off'}` }), `${d.product} `,
-        h('code', { text: S.bins[d.bin] || '未检测到命令行程序' })))),
-      none ? h('p', { class: 'hint', text: '没有检测到可托管的 agent。可以在「成员管理」里手动添加，或让 agent 通过 MCP 自行接入。' }) : null,
-      h('button', { class: 'primary big', onclick: newRoom }, '新建房间')));
+        h('code', { text: S.bins[d.bin] || tr('CLI not found') })))),
+      none ? h('p', { class: 'hint', text: tr('No CLI the hub can run was found. Add one by hand under Members, or let an agent session join by itself.') }) : null,
+      h('button', { class: 'primary big', onclick: newRoom }, tr('New room'))));
 }
 
 // --------------------------------------------------------------------- chat
@@ -290,8 +319,8 @@ function chatView() {
 function turnSummary(t) {
   if (!t || t.status === 'running') return null;
   const open = S.expanded.has(t.id);
-  const bits = [`${t.steps} 步`, fmtDur((t.endedAt || t.startedAt) - t.startedAt)];
-  if (t.costUsd >= 0.005) bits.push(`约 $${t.costUsd.toFixed(2)}`);
+  const bits = [tr(t.steps === 1 ? L('{n} step') : L('{n} steps'), { n: t.steps }), fmtDur((t.endedAt || t.startedAt) - t.startedAt)];
+  if (t.costUsd >= 0.005) bits.push(tr('about ${cost}', { cost: t.costUsd.toFixed(2) }));
   const box = h('div', { class: 'worklog' });
   box.append(h('button', {
     class: 'worklog-toggle',
@@ -300,14 +329,14 @@ function turnSummary(t) {
       else S.expanded.set(t.id, (await api(`/api/turns/${t.id}/activity`)).activity);
       refreshTimeline();
     }),
-  }, h('span', { class: 'caret', text: open ? '▾' : '▸' }), `工作过程 · ${bits.join(' · ')}`));
+  }, h('span', { class: 'caret', text: open ? '▾' : '▸' }), tr('Work log · {summary}', { summary: bits.join(' · ') })));
   if (open) box.append(activityList(S.expanded.get(t.id)));
   return box;
 }
 
 const ACT_ICON = { tool: '❯', text: '“', info: '·', error: '✕' };
 function activityList(list) {
-  if (!list.length) return h('div', { class: 'acts' }, h('div', { class: 'act quiet', text: '没有记录到步骤' }));
+  if (!list.length) return h('div', { class: 'acts' }, h('div', { class: 'act quiet', text: tr('No steps were recorded') }));
   return h('div', { class: 'acts' }, list.map((a) => h('div', { class: `act ${a.kind}`, title: a.detail || '' },
     h('span', { class: 'act-icon', text: ACT_ICON[a.kind] || '·' }),
     h('span', { class: 'act-label', text: a.label }),
@@ -321,8 +350,8 @@ function messageEl(m, hostTurn) {
       h('span', { class: 'sys-text', text: m.text }),
       t && t.status === 'error' ? h('button', {
         class: 'ghost small', onclick: act(() => api(`/api/turns/${t.id}/retry`, 'POST', {})),
-        title: '把触发这个回合的消息重新投递给它',
-      }, '重试') : null,
+        title: tr('Deliver the messages that started this turn to it again'),
+      }, tr('Retry')) : null,
       hostTurn ? turnSummary(hostTurn) : null);
   }
   const a = who(m.sender);
@@ -333,10 +362,10 @@ function messageEl(m, hostTurn) {
     h('div', { class: 'msg-main' },
       h('div', { class: 'msg-head' },
         h('span', { class: 'who', text: a.display }),
-        m.targets.length ? h('span', { class: 'to', title: '这条消息唤醒了这些成员' },
+        m.targets.length ? h('span', { class: 'to', title: tr('This message woke these members') },
           '→', m.targets.map((t) => h('span', { class: 'to-chip', style: { '--c': who(t).color }, text: `@${t}` }))) : null,
         h('time', { text: fmtTime(m.createdAt), title: new Date(m.createdAt).toLocaleString() }),
-        h('span', { class: 'msg-id', title: 'agent 之间用这个编号指代消息', text: `#${m.id}` })),
+        h('span', { class: 'msg-id', title: tr('Agents refer to messages by this number'), text: `#${m.id}` })),
       h('div', { class: 'bubble' }, body),
       hostTurn ? turnSummary(hostTurn) : null));
 }
@@ -348,9 +377,9 @@ function runningCard(t) {
     h('div', { class: 'msg-main' },
       h('div', { class: 'msg-head' },
         h('span', { class: 'who', text: a.display }),
-        h('span', { class: 'working' }, eq(), '正在工作 ',
+        h('span', { class: 'working' }, eq(), tr('working '),
           h('span', { class: 'elapsed', 'data-start': t.startedAt, text: fmtDur(Date.now() - t.startedAt) })),
-        h('button', { class: 'ghost small', onclick: act(() => api(`/api/turns/${t.id}/cancel`, 'POST', {})) }, '停止')),
+        h('button', { class: 'ghost small', onclick: act(() => api(`/api/turns/${t.id}/cancel`, 'POST', {})) }, tr('Stop'))),
       h('div', { class: 'live', id: `live-${t.id}` })));
   fillLive(card.querySelector('.live'), t.id);
   return card;
@@ -358,7 +387,7 @@ function runningCard(t) {
 
 function fillLive(box, turnId) {
   const list = S.live.get(turnId) || [];
-  box.replaceChildren(list.length ? activityList(list.slice(-6)) : h('div', { class: 'act quiet', text: '正在启动…' }));
+  box.replaceChildren(list.length ? activityList(list.slice(-6)) : h('div', { class: 'act quiet', text: tr('Starting…') }));
 }
 
 function fillTimeline(box) {
@@ -382,16 +411,17 @@ function fillTimeline(box) {
     if (it.m) nodes.push(entering(messageEl(it.m, host.get(it.m.turnId) === it.m.id ? S.turns.get(it.m.turnId) : null)));
     else {
       const a = who(it.turn.agent);
-      const why = it.turn.status === 'cancelled' ? '回合已被停止' : '看过消息，没有需要补充的';
-      nodes.push(h('div', { class: 'sys quiet' }, h('span', { class: 'sys-text', text: `${a.display} ${why}` }), turnSummary(it.turn)));
+      const why = it.turn.status === 'cancelled' ? tr("{name}'s turn was stopped", { name: a.display })
+        : tr('{name} read the messages and had nothing to add', { name: a.display });
+      nodes.push(h('div', { class: 'sys quiet' }, h('span', { class: 'sys-text', text: why }), turnSummary(it.turn)));
     }
   }
   for (const t of S.turns.values()) if (t.status === 'running') nodes.push(entering(runningCard(t)));
   primed = true;
   if (!nodes.length) {
     nodes.push(h('div', { class: 'empty' },
-      h('p', { text: '房间是空的。' }),
-      h('p', { class: 'hint', text: '在下面说点什么：默认会唤醒房间里所有 agent，也可以只 @ 其中一个。' })));
+      h('p', { text: tr('The room is empty.') }),
+      h('p', { class: 'hint', text: tr('Say something below. By default it wakes every agent in the room; you can also @mention just one.') })));
   }
   box.replaceChildren(...nodes);
 }
@@ -427,10 +457,10 @@ function renderBanner() {
   if (!box || !S.room) return;
   if (!S.room.paused) return box.replaceChildren();
   const why = S.room.pauseReason === 'hop_limit'
-    ? `agent 之间已连续互相唤醒超过 ${S.room.hopLimit} 次，自动唤醒已暂停。`
-    : '自动唤醒已暂停：消息照常记录，但不会唤醒任何 agent。';
+    ? tr('Agents woke each other more than {n} times in a row, so waking is paused.', { n: S.room.hopLimit })
+    : tr('Waking is paused: messages are still recorded but wake no agent.');
   box.replaceChildren(h('div', { class: 'banner' }, why,
-    h('button', { class: 'primary small', onclick: act(() => api(`/api/rooms/${S.room.id}`, 'PATCH', { paused: false })) }, '继续')));
+    h('button', { class: 'primary small', onclick: act(() => api(`/api/rooms/${S.room.id}`, 'PATCH', { paused: false })) }, tr('Resume'))));
 }
 
 function composer() {
@@ -439,18 +469,18 @@ function composer() {
     type: 'button', class: `chip${on ? ' on' : ''}`, onclick, style: color ? { '--c': color } : null,
   }, label);
   const chips = h('div', { class: 'to-row' },
-    h('span', { class: 'to-label', text: '发给' }),
-    chip('所有 agent', !S.to.size, () => { S.to.clear(); redrawComposer(); }),
+    h('span', { class: 'to-label', text: tr('To') }),
+    chip(tr('All agents'), !S.to.size, () => { S.to.clear(); redrawComposer(); }),
     agents.map((m) => chip(`@${m.agent}`, S.to.has(m.agent), () => {
       if (S.to.has(m.agent)) S.to.delete(m.agent); else S.to.add(m.agent);
       if (S.to.size === agents.length) S.to.clear();
       redrawComposer();
     }, m.color)),
-    !agents.length ? h('span', { class: 'hint', text: '房间里还没有 agent，先在右侧添加成员' }) : null);
+    !agents.length ? h('span', { class: 'hint', text: tr('No agents in this room yet. Add members on the right.') }) : null);
 
   const input = h('textarea', {
     id: 'draft', rows: 1, value: S.draft,
-    placeholder: '给房间发消息…  Enter 发送，Shift+Enter 换行',
+    placeholder: tr('Message the room…  Enter to send, Shift+Enter for a new line'),
     oninput: (e) => {
       S.draft = e.target.value;
       e.target.style.height = 'auto';
@@ -481,7 +511,7 @@ function composer() {
   });
   return h('form', { id: 'composer', class: 'composer', onsubmit: (e) => { e.preventDefault(); send(); } },
     chips,
-    h('div', { class: 'input-row' }, input, h('button', { class: 'primary', type: 'submit' }, '发送 ➤')));
+    h('div', { class: 'input-row' }, input, h('button', { class: 'primary', type: 'submit' }, tr('Send ➤'))));
 }
 
 function redrawComposer() {
@@ -494,20 +524,20 @@ function redrawComposer() {
 
 // ------------------------------------------------------------------ members
 
-const mesh = createMesh();
+const mesh = createMesh({ tr: (text) => tr(text) });
 
 /** The numbers and the picture at the top of the members panel. */
 function refreshPulse() {
   const box = $('#stats');
   if (!box) return;
-  mesh.update({ members: S.members.map((m) => ({ ...m, mono: monogram(m.display) })), messages: S.messages });
+  mesh.update({ members: S.members.map((m) => ({ ...m, display: shown(m), mono: monogram(shown(m)) })), messages: S.messages });
   const chat = S.messages.filter((m) => m.kind === 'chat');
   const wakes = chat.reduce((n, m) => n + m.targets.filter((t) => t !== S.human).length, 0);
   const stat = (n, label, tip) => h('div', { class: 'stat', title: tip }, h('b', { text: n }), h('span', { text: label }));
   box.replaceChildren(
-    stat(chat.length, '消息', '房间里的消息数'),
-    stat(wakes, '唤醒', 'agent 被消息唤醒的次数'),
-    stat(S.turns.size, '回合', 'agent 跑过的回合数'));
+    stat(chat.length, tr('Messages'), tr('Messages in this room')),
+    stat(wakes, tr('Wake-ups'), tr('Times an agent was woken by a message')),
+    stat(S.turns.size, tr('Turns'), tr('Turns the agents have run')));
 }
 
 function renderMembers() {
@@ -517,27 +547,27 @@ function renderMembers() {
   // The frame is built once: redrawing it would restart the mesh's animations.
   if (!$('#member-list')) {
     box.replaceChildren(
-      h('div', { class: 'panel-head' }, h('span', { text: 'LIVE · 实时链路' })),
+      h('div', { class: 'panel-head' }, h('span', { text: tr('LIVE MESH') })),
       h('div', { class: 'mesh-card' }, mesh.el, h('div', { class: 'stats', id: 'stats' })),
       h('div', { class: 'panel-head' }, h('span', { id: 'member-count' }),
-        h('button', { class: 'ghost small', onclick: () => addMemberDialog(S.agents.filter((a) => !memberOf(a.name))) }, '＋ 添加')),
+        h('button', { class: 'ghost small', onclick: () => addMemberDialog(S.agents.filter((a) => !memberOf(a.name))) }, tr('＋ Add'))),
       h('div', { class: 'member-list', id: 'member-list' }),
       h('div', { class: 'panel-note' },
-        h('p', { text: '「待命」的成员由 Hub 托管：消息 @ 到它时自动拉起它的命令行，并续上它在这个房间的会话。' }),
-        h('p', { text: '已经打开的 agent 会话也能加入：点「添加」→「自行接入」，按提示给它配上 MCP 即可。' })));
+        h('p', { text: tr('Members that are standing by are run by the hub: when a message addresses one, the hub starts its CLI and resumes its conversation in this room.') }),
+        h('p', { text: tr('A session you already have open can join too: tell it to run agentroom join, or press Add.') })));
   }
-  $('#member-count').textContent = `MEMBERS · 成员 ${S.members.length}`;
+  $('#member-count').textContent = tr('MEMBERS · {n}', { n: S.members.length });
   $('#member-list').replaceChildren(...S.members.map((m) => {
-    const [label, tip] = STATUS[m.status] || [m.status, ''];
+    const [label, tip] = (STATUS[m.status] || [m.status, '']).map((x) => (x ? tr(x) : x));
     const working = m.status === 'working';
     return h('button', { class: `member${working ? ' working' : ''}`, onclick: () => memberDialog(m.agent), title: tip, style: { '--c': m.color } },
       avatar(m, false, working),
       h('span', { class: 'member-main' },
-        h('span', { class: 'member-name', text: m.display }),
-        h('span', { class: 'member-sub', title: DRIVER_LABEL[m.driver], text: `@${m.agent} · ${DRIVER_SHORT[m.driver] || m.driver}` })),
+        h('span', { class: 'member-name', text: shown(m) }),
+        h('span', { class: 'member-sub', title: tr(DRIVER_LABEL[m.driver]), text: `@${m.agent} · ${tr(DRIVER_SHORT[m.driver] || m.driver)}` })),
       h('span', { class: 'member-side' },
         h('span', { class: `status ${m.status}` }, working ? eq() : h('span', { class: 'led' }), label),
-        m.pending ? h('span', { class: 'tag warn', title: '发给它、它还没看到的消息', text: `${m.pending} 条待处理` }) : null));
+        m.pending ? h('span', { class: 'tag warn', title: tr('Messages addressed to it that it has not seen yet'), text: tr('{n} pending', { n: m.pending }) }) : null));
   }));
   refreshPulse();
 }
@@ -562,12 +592,12 @@ const field = (label, control, hint) => h('label', { class: 'field' },
 
 function copyable(text) {
   return h('div', { class: 'copy' }, h('code', { text }),
-    h('button', { class: 'ghost small', type: 'button', onclick: () => navigator.clipboard.writeText(text).then(() => toast('已复制', 'ok')) }, '复制'));
+    h('button', { class: 'ghost small', type: 'button', onclick: () => navigator.clipboard.writeText(text).then(() => toast(tr('Copied'), 'ok')) }, tr('Copy')));
 }
 
 function newRoom() {
-  modal('新建房间', (close) => {
-    const name = h('input', { type: 'text', placeholder: '例如：支付重构' });
+  modal(tr('New room'), (close) => {
+    const name = h('input', { type: 'text', placeholder: tr('e.g. payments refactor') });
     const cwd = h('input', { type: 'text', placeholder: '/Users/you/code/project', value: S.rooms.at(-1)?.cwd || '' });
     const picks = S.agents.filter((a) => a.driver !== 'human').map((a) => ({
       a, box: h('input', { type: 'checkbox', checked: true }),
@@ -585,19 +615,19 @@ function newRoom() {
         selectRoom(room.id);
       }),
     },
-    field('房间名称', name),
-    field('项目目录', cwd, '所有成员都在这个目录里工作。托管的 agent 会以它作为工作目录启动。'),
-    h('div', { class: 'field' }, h('span', { class: 'field-label', text: '成员' }),
+    field(tr('Room name'), name),
+    field(tr('Project directory'), cwd, tr('Every member works in this directory. Hub-run agents start with it as their working directory.')),
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: tr('Members') }),
       picks.length ? picks.map((p) => h('label', { class: 'check' }, p.box, avatar(p.a, true),
-        h('span', { text: p.a.display }), h('span', { class: 'hint', text: `@${p.a.name} · ${DRIVER_LABEL[p.a.driver]}` })))
-        : h('span', { class: 'hint', text: '还没有 agent，可以建好房间后再添加。' })),
-    h('div', { class: 'form-actions' }, h('button', { class: 'primary', type: 'submit' }, '创建')));
+        h('span', { text: p.a.display }), h('span', { class: 'hint', text: `@${p.a.name} · ${tr(DRIVER_LABEL[p.a.driver])}` })))
+        : h('span', { class: 'hint', text: tr('No agents yet. You can add them after creating the room.') })),
+    h('div', { class: 'form-actions' }, h('button', { class: 'primary', type: 'submit' }, tr('Create'))));
   });
 }
 
 function roomSettings() {
   const r = S.room;
-  modal('房间设置', (close) => {
+  modal(tr('Room settings'), (close) => {
     const name = h('input', { type: 'text', value: r.name });
     const cwd = h('input', { type: 'text', value: r.cwd });
     const hop = h('input', { type: 'number', min: 1, max: 500, value: r.hopLimit });
@@ -609,46 +639,46 @@ function roomSettings() {
         close();
       }),
     },
-    field('房间名称', name),
-    field('项目目录', cwd, '修改目录会让各成员在这个房间里重新开始会话。'),
-    field('连续唤醒上限', hop, 'agent 之间不经过你、连续互相唤醒多少次后自动暂停。'),
+    field(tr('Room name'), name),
+    field(tr('Project directory'), cwd, tr('Changing the directory makes every member start a fresh conversation in this room.')),
+    field(tr('Wake chain limit'), hop, tr('How many times agents may wake each other in a row, without you in between, before the room pauses.')),
     h('div', { class: 'form-actions' },
       h('button', {
         class: 'danger', type: 'button',
         onclick: act(async () => {
-          if (!confirm(`删除房间「${r.name}」和它的全部消息？此操作无法撤销。`)) return;
+          if (!confirm(tr('Delete the room "{name}" and all of its messages? This cannot be undone.', { name: r.name }))) return;
           await api(`/api/rooms/${r.id}`, 'DELETE');
           close();
           S.roomId = null;
           await refreshState();
           selectRoom(S.rooms[0]?.id || null);
         }),
-      }, '删除房间'),
-      h('button', { class: 'primary', type: 'submit' }, '保存')));
+      }, tr('Delete room')),
+      h('button', { class: 'primary', type: 'submit' }, tr('Save'))));
   });
 }
 
 function connectGuide(name) {
-  const text = h('pre', { class: 'prompt-text', text: '加载中…' });
+  const text = h('pre', { class: 'prompt-text', text: tr('Loading…') });
   const room = S.room?.name || 'team';
   api(`/api/prompt?agent=${encodeURIComponent(name)}&room=${encodeURIComponent(room)}`)
     .then((r) => { text.textContent = r.text; }).catch((e) => { text.textContent = e.message; });
   return h('div', { class: 'guide' },
-    h('div', { class: 'guide-label', text: '最省事：把这句话发给已经打开的会话' }),
-    h('p', { class: 'hint', text: '它会用命令行自己加入这个房间并开始等消息。不用配置 MCP，也不用重启会话，原来的上下文都在。' }),
+    h('div', { class: 'guide-label', text: tr('Easiest: send this sentence to the session you have open') }),
+    h('p', { class: 'hint', text: tr('It joins this room from its own shell and starts waiting for messages. No MCP to configure, nothing to restart, and it keeps its context.') }),
     h('div', { class: 'prompt-box' }, text,
-      h('button', { class: 'primary small', type: 'button', onclick: () => navigator.clipboard.writeText(text.textContent).then(() => toast('已复制', 'ok')) }, '复制')),
-    h('div', { class: 'guide-label', text: '或者：配置成 MCP 服务' }),
-    h('p', { class: 'hint', text: '在 agent 那边执行下面的命令（服务名请保持 agentroom），然后让它重新加载 MCP：' }),
+      h('button', { class: 'primary small', type: 'button', onclick: () => navigator.clipboard.writeText(text.textContent).then(() => toast(tr('Copied'), 'ok')) }, tr('Copy'))),
+    h('div', { class: 'guide-label', text: tr('Or: register the hub as an MCP server') }),
+    h('p', { class: 'hint', text: tr('Run the command for your agent (keep the server name agentroom), then have it reload its MCP servers:') }),
     h('div', { class: 'guide-label', text: 'Claude Code' }),
     copyable(`claude mcp add --transport http agentroom "${S.url}/mcp?agent=${name}"`),
     h('div', { class: 'guide-label', text: 'Codex' }),
     copyable(`codex mcp add agentroom --url "${S.url}/mcp?agent=${name}"`),
     h('div', { class: 'guide-label', text: 'Antigravity' }),
     copyable(`agy mcp add agentroom "${S.url}/mcp?agent=${name}"`),
-    h('div', { class: 'guide-label', text: '其他支持 MCP 的 agent：HTTP MCP 地址' }),
+    h('div', { class: 'guide-label', text: tr('Other MCP agents: HTTP MCP address') }),
     copyable(`${S.url}/mcp?agent=${name}`),
-    h('p', { class: 'hint', text: '接好后对它说一句「加入 AgentRoom 的房间，空闲时用 room_wait 等消息」。它调用 room_wait 期间状态会显示为「监听中」，有消息 @ 它就会立刻醒来。' }));
+    h('p', { class: 'hint', text: tr('Once connected, tell it: "Join the AgentRoom room and wait for messages with room_wait when idle." While it is inside room_wait it shows as Listening and wakes the moment a message addresses it.') }));
 }
 
 function parseEnv(text) {
@@ -663,43 +693,43 @@ function parseEnv(text) {
 /** Form fields for an agent's settings. Returns the nodes and a reader. */
 function agentFields(agent) {
   const c = agent.config || {};
-  const display = h('input', { type: 'text', value: agent.display });
+  const display = h('input', { type: 'text', value: shown(agent) });
   const color = h('input', { type: 'color', value: agent.color || '#888888' });
-  const nodes = [h('div', { class: 'row' }, field('显示名称', display), field('颜色', color))];
+  const nodes = [h('div', { class: 'row' }, field(tr('Display name'), display), field(tr('Colour'), color))];
   let read = () => ({});
 
   const managed = MANAGED[agent.driver];
   if (managed) {
     const found = S.bins[managed.bin];
     const { modes } = managed;
-    const bin = h('input', { type: 'text', value: c.bin || '', placeholder: found || '可执行文件的绝对路径' });
-    const model = h('input', { type: 'text', value: c.model || '', placeholder: '默认' });
-    const mode = h('select', { value: c.permissionMode || modes[0][0] }, modes.map(([v, l]) => h('option', { value: v, text: l })));
+    const bin = h('input', { type: 'text', value: c.bin || '', placeholder: found || tr('Absolute path to the executable') });
+    const model = h('input', { type: 'text', value: c.model || '', placeholder: tr('Default') });
+    const mode = h('select', { value: c.permissionMode || modes[0][0] }, modes.map(([v, l]) => h('option', { value: v, text: tr(l) })));
     const effort = h('select', { value: c.effort || '' },
-      [['', '默认'], ...managed.efforts.map((e) => [e, e])].map(([v, l]) => h('option', { value: v, text: l })));
-    const extra = h('input', { type: 'text', value: (c.extraArgs || []).join(' '), placeholder: '用空格分隔' });
+      [['', tr('Default')], ...managed.efforts.map((e) => [e, e])].map(([v, l]) => h('option', { value: v, text: l })));
+    const extra = h('input', { type: 'text', value: (c.extraArgs || []).join(' '), placeholder: tr('Separated by spaces') });
     const env = h('textarea', {
-      rows: 2, placeholder: 'KEY=VALUE，每行一个',
+      rows: 2, placeholder: tr('KEY=VALUE, one per line'),
       value: Object.entries(c.env || {}).map(([k, v]) => `${k}=${v}`).join('\n'),
     });
     nodes.push(
-      field('可执行文件', bin, found ? `留空则使用检测到的 ${found}` : '没有检测到，请填写绝对路径'),
-      h('div', { class: 'row' }, field('模型', model), field('思考强度', effort)),
-      field('权限模式', mode, '托管回合无人值守：需要确认的操作不会弹窗，而是按这里的模式直接放行或拒绝。'),
-      field('额外命令行参数', extra),
-      field('环境变量', env, '例如代理设置。Hub 自身的环境变量会原样传给 agent。'),
+      field(tr('Executable'), bin, found ? tr('Leave empty to use the detected {path}', { path: found }) : tr('Not detected. Enter an absolute path.')),
+      h('div', { class: 'row' }, field(tr('Model'), model), field(tr('Reasoning effort'), effort)),
+      field(tr('Permission mode'), mode, tr('Hub-run turns are unattended: an action that would need confirmation is allowed or refused by this mode instead of prompting.')),
+      field(tr('Extra CLI arguments'), extra),
+      field(tr('Environment variables'), env, tr("For example proxy settings. The hub's own environment is passed to the agent as it is.")),
       agent.driver !== 'agy-cli' ? null : h('div', { class: 'guide' },
-        h('p', { text: '可选：想让它在回合中使用房间工具（读历史、中途发消息、更新任务板），在终端执行一次：' }),
+        h('p', { text: tr('Optional: to let it use the room tools during a turn (read history, post interim messages, update the task board), run this once in a terminal:') }),
         copyable(`agy mcp add agentroom "${S.url}/mcp?agent=${agent.name}"`),
-        h('p', { class: 'hint', text: '不执行也能正常协作：新消息会随唤醒一起交给它，它的回复会自动发到房间。Claude Code 和 Codex 不需要这一步。' })));
+        h('p', { class: 'hint', text: tr('It collaborates fine without it: new messages are handed to it when it wakes, and its reply is posted to the room. Claude Code and Codex do not need this step.') })));
     read = () => ({
       bin: bin.value, model: model.value, permissionMode: mode.value, effort: effort.value,
       extraArgs: extra.value.split(/\s+/).filter(Boolean), env: parseEnv(env.value),
     });
   } else if (agent.driver === 'attached') {
-    const wake = h('textarea', { rows: 2, value: c.wakeCommand || '', placeholder: '例如：tmux send-keys -t claude "去 AgentRoom 看新消息" Enter' });
+    const wake = h('textarea', { rows: 2, value: c.wakeCommand || '', placeholder: tr('e.g. tmux send-keys -t claude "check AgentRoom for new messages" Enter') });
     nodes.push(
-      field('唤醒命令（可选）', wake, '有消息 @ 它而它又没在监听时，Hub 会执行这条 shell 命令去叫醒它。可用环境变量：$AGENTROOM_ROOM_NAME、$AGENTROOM_FROM、$AGENTROOM_TEXT、$AGENTROOM_COUNT。'),
+      field(tr('Wake command (optional)'), wake, tr('When a message addresses it while it is not listening, the hub runs this shell command to nudge it. Available variables: $AGENTROOM_ROOM_NAME, $AGENTROOM_FROM, $AGENTROOM_TEXT, $AGENTROOM_COUNT.')),
       connectGuide(agent.name));
     read = () => ({ wakeCommand: wake.value });
   }
@@ -710,7 +740,7 @@ function memberDialog(name) {
   const agent = S.agents.find((a) => a.name === name);
   const m = memberOf(name);
   if (!agent) return;
-  modal(`${agent.display} · @${agent.name}`, (close) => {
+  modal(`${shown(agent)} · @${agent.name}`, (close) => {
     const f = agentFields(agent);
     return h('form', {
       class: 'form',
@@ -718,38 +748,38 @@ function memberDialog(name) {
         e.preventDefault();
         await api(`/api/agents/${name}`, 'PATCH', f.read());
         close();
-        toast('已保存', 'ok');
+        toast(tr('Saved'), 'ok');
       }),
     },
-    h('div', { class: 'kv' }, h('span', { text: '接入方式' }), h('span', { text: DRIVER_LABEL[agent.driver] })),
+    h('div', { class: 'kv' }, h('span', { text: tr('Connection') }), h('span', { text: tr(DRIVER_LABEL[agent.driver]) })),
     f.nodes,
     h('div', { class: 'form-actions' },
       m && agent.driver !== 'human' ? h('button', {
         class: 'ghost', type: 'button',
-        title: '下一回合从全新的会话开始，不带之前的上下文',
+        title: tr('The next turn starts a fresh conversation, without the earlier context'),
         disabled: !m.hasSession,
         onclick: act(async () => {
           await api(`/api/rooms/${S.roomId}/members/${name}/reset`, 'POST', {});
           close();
-          toast(`${agent.display} 在这个房间的会话已重置`, 'ok');
+          toast(tr("{name}'s conversation in this room was reset", { name: shown(agent) }), 'ok');
         }),
-      }, '重置会话') : null,
+      }, tr('Reset conversation')) : null,
       m && name !== S.human ? h('button', {
         class: 'danger', type: 'button',
         onclick: act(async () => {
           await api(`/api/rooms/${S.roomId}/members/${name}`, 'DELETE');
           close();
         }),
-      }, '移出房间') : null,
-      h('button', { class: 'primary', type: 'submit' }, '保存')));
+      }, tr('Remove from room')) : null,
+      h('button', { class: 'primary', type: 'submit' }, tr('Save'))));
   }, { wide: agent.driver === 'attached' });
 }
 
 function newAgentForm(onDone) {
-  const name = h('input', { type: 'text', placeholder: '小写字母、数字、-，例如 reviewer', pattern: '[a-z0-9][a-z0-9_\\-]{0,31}', required: true });
-  const display = h('input', { type: 'text', placeholder: '显示名称（可选）' });
+  const name = h('input', { type: 'text', placeholder: tr('lowercase letters, digits, -; e.g. reviewer'), pattern: '[a-z0-9][a-z0-9_\\-]{0,31}', required: true });
+  const display = h('input', { type: 'text', placeholder: tr('Display name (optional)') });
   const driver = h('select', { value: 'attached' },
-    ['attached', ...Object.keys(MANAGED)].map((d) => h('option', { value: d, text: DRIVER_LABEL[d] })));
+    ['attached', ...Object.keys(MANAGED)].map((d) => h('option', { value: d, text: tr(DRIVER_LABEL[d]) })));
   return h('form', {
     class: 'form',
     onsubmit: act(async (e) => {
@@ -759,22 +789,22 @@ function newAgentForm(onDone) {
       await onDone(agent);
     }),
   },
-  h('div', { class: 'row' }, field('名称（用于 @）', name), field('显示名称', display)),
-  field('接入方式', driver, '「Hub 托管」由 Hub 按需启动它的命令行；「自行接入」是一个已经打开的会话，通过 MCP 连进来。'),
-  h('div', { class: 'form-actions' }, h('button', { class: 'primary', type: 'submit' }, '创建并加入')));
+  h('div', { class: 'row' }, field(tr('Name (used in @mentions)'), name), field(tr('Display name'), display)),
+  field(tr('Connection'), driver, tr('"Hub-run": the hub starts its CLI on demand. "Own session": a session that is already open and joins by itself.')),
+  h('div', { class: 'form-actions' }, h('button', { class: 'primary', type: 'submit' }, tr('Create and add'))));
 }
 
 function addMemberDialog(others) {
-  modal('添加成员', (close) => h('div', { class: 'form' },
-    others.length ? h('div', { class: 'field' }, h('span', { class: 'field-label', text: '已有的成员' }),
+  modal(tr('Add member'), (close) => h('div', { class: 'form' },
+    others.length ? h('div', { class: 'field' }, h('span', { class: 'field-label', text: tr('Existing members') }),
       others.map((a) => h('button', {
         class: 'pick', type: 'button',
         onclick: act(async () => {
           await api(`/api/rooms/${S.roomId}/members`, 'POST', { agent: a.name });
           close();
         }),
-      }, avatar(a, true), h('span', { text: a.display }), h('span', { class: 'hint', text: `@${a.name} · ${DRIVER_LABEL[a.driver]}` })))) : null,
-    h('div', { class: 'field-label', text: '新建一个' }),
+      }, avatar(a, true), h('span', { text: shown(a) }), h('span', { class: 'hint', text: `@${a.name} · ${tr(DRIVER_LABEL[a.driver])}` })))) : null,
+    h('div', { class: 'field-label', text: tr('Create a new one') }),
     newAgentForm(async (agent) => {
       await api(`/api/rooms/${S.roomId}/members`, 'POST', { agent: agent.name });
       close();
@@ -784,21 +814,21 @@ function addMemberDialog(others) {
 }
 
 function manageAgents() {
-  modal('成员管理', (close) => h('div', { class: 'form' },
-    h('p', { class: 'hint', text: '这里是 Hub 上的全部成员，可以加入任意房间。' }),
+  modal(tr('Manage members'), (close) => h('div', { class: 'form' },
+    h('p', { class: 'hint', text: tr('Every member known to this hub. Any of them can be added to any room.') }),
     S.agents.map((a) => h('div', { class: 'pick static' }, avatar(a, true),
-      h('span', { text: a.display }), h('span', { class: 'hint', text: `@${a.name} · ${DRIVER_LABEL[a.driver]}` }),
+      h('span', { text: shown(a) }), h('span', { class: 'hint', text: `@${a.name} · ${tr(DRIVER_LABEL[a.driver])}` }),
       h('span', { class: 'spacer' }),
-      h('button', { class: 'ghost small', type: 'button', onclick: () => { close(); memberDialog(a.name); } }, '设置'),
+      h('button', { class: 'ghost small', type: 'button', onclick: () => { close(); memberDialog(a.name); } }, tr('Settings')),
       a.driver !== 'human' ? h('button', {
         class: 'ghost small', type: 'button',
         onclick: act(async () => {
-          if (!confirm(`删除成员 @${a.name}？它会被移出所有房间。`)) return;
+          if (!confirm(tr('Delete member @{name}? It will be removed from every room.', { name: a.name }))) return;
           await api(`/api/agents/${a.name}`, 'DELETE');
           close();
         }),
-      }, '删除') : null)),
-    h('div', { class: 'field-label', text: '新建成员' }),
+      }, tr('Delete')) : null)),
+    h('div', { class: 'field-label', text: tr('New member') }),
     newAgentForm(async (agent) => {
       if (S.roomId) await api(`/api/rooms/${S.roomId}/members`, 'POST', { agent: agent.name });
       close();
@@ -809,23 +839,23 @@ function manageAgents() {
 // -------------------------------------------------------------------- tasks
 
 function tasksView() {
-  const assignees = [['', '未分配'], ...S.members.map((m) => [m.agent, m.display])];
+  const assignees = [['', tr('Unassigned')], ...S.members.map((m) => [m.agent, shown(m)])];
   const card = (t) => h('div', { class: `task ${t.status}` },
     h('div', { class: 'task-top' },
       h('div', { class: 'task-title', text: t.title }),
-      h('button', { class: 'task-del', title: '删除任务', onclick: act(() => api(`/api/tasks/${t.id}`, 'DELETE')) }, '✕')),
+      h('button', { class: 'task-del', title: tr('Delete task'), onclick: act(() => api(`/api/tasks/${t.id}`, 'DELETE')) }, '✕')),
     t.detail ? h('div', { class: 'task-detail', text: t.detail }) : null,
     h('div', { class: 'task-foot' },
       h('select', {
-        value: t.assignee || '', class: 'mini', title: '负责人',
+        value: t.assignee || '', class: 'mini', title: tr('Assignee'),
         style: t.assignee ? { '--c': who(t.assignee).color } : null,
         onchange: act((e) => api(`/api/tasks/${t.id}`, 'PATCH', { assignee: e.target.value })),
       }, assignees.map(([v, l]) => h('option', { value: v, text: v ? `@${v}` : l }))),
       h('select', {
-        value: t.status, class: 'mini status', title: '状态',
+        value: t.status, class: 'mini status', title: tr('Status'),
         onchange: act((e) => api(`/api/tasks/${t.id}`, 'PATCH', { status: e.target.value })),
-      }, TASK_COLS.map(([v, l]) => h('option', { value: v, text: l })))));
-  const title = h('input', { type: 'text', placeholder: '添加任务，回车确认' });
+      }, TASK_COLS.map(([v, l]) => h('option', { value: v, text: tr(l) })))));
+  const title = h('input', { type: 'text', placeholder: tr('Add a task, Enter to confirm') });
   const add = h('form', {
     class: 'task-add',
     onsubmit: act(async (e) => {
@@ -836,11 +866,11 @@ function tasksView() {
     }),
   }, title);
   return h('section', { class: 'view tasks-view' },
-    h('p', { class: 'hint board-hint', text: '这块任务板房间里所有成员共用：agent 可以用 task_create / task_update 认领和更新任务，你也可以直接在这里改。' }),
+    h('p', { class: 'hint board-hint', text: tr('This board is shared by everyone in the room: agents claim and update tasks with task_create / task_update, and you can edit it right here.') }),
     h('div', { class: 'board' }, TASK_COLS.map(([status, label]) => {
       const list = S.tasks.filter((t) => t.status === status);
       return h('div', { class: `col ${status}` },
-        h('div', { class: 'col-head' }, h('span', { text: label }), h('span', { class: 'count', text: list.length })),
+        h('div', { class: 'col-head' }, h('span', { text: tr(label) }), h('span', { class: 'count', text: list.length })),
         status === 'todo' ? add : null,
         list.map(card),
         !list.length && status !== 'todo' ? h('div', { class: 'col-empty', text: '—' }) : null);
@@ -852,6 +882,7 @@ function tasksView() {
 async function refreshState() {
   const st = await api('/api/state');
   Object.assign(S, { rooms: st.rooms, agents: st.agents, human: st.human || 'user', bins: st.bins, url: st.url, loaded: true });
+  if (st.lang && st.lang !== LANG) setLang(st.lang);
   renderSidebar();
 }
 
@@ -891,9 +922,9 @@ async function selectRoom(id) {
 function notifyHuman(roomId, m) {
   if (!m.targets.includes(S.human) || (!document.hidden && roomId === S.roomId)) return;
   const a = who(m.sender);
-  document.title = `● ${a.display} 在找你 · AgentRoom`;
+  document.title = tr('● {name} needs you · AgentRoom', { name: a.display });
   if (window.Notification?.permission === 'granted') {
-    const n = new Notification(`${a.display} @ 了你`, { body: m.text.slice(0, 160), tag: `agentroom-${roomId}` });
+    const n = new Notification(tr('{name} mentioned you', { name: a.display }), { body: m.text.slice(0, 160), tag: `agentroom-${roomId}` });
     n.onclick = () => { window.focus(); selectRoom(roomId); };
   }
 }
@@ -971,6 +1002,9 @@ const handlers = {
       if (stick) scrollToEnd(true);
     }
   },
+  settings(e) {
+    if (e.lang && e.lang !== LANG) setLang(e.lang);
+  },
   tasks(e) {
     if (e.roomId !== S.roomId) return;
     S.tasks = e.tasks;
@@ -1001,9 +1035,38 @@ function connect() {
   };
 }
 
+/** The words that live in index.html rather than in a render function. */
+function paintChrome() {
+  document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : 'en';
+  $('#rooms-label').textContent = tr('ROOMS');
+  $('#new-room').textContent = tr('＋ New room');
+  $('#manage-agents').textContent = tr('Manage members');
+  $('#theme').title = tr('Switch between dark and light');
+  // The button names the language it switches to.
+  $('#lang').textContent = LANG === 'zh' ? 'EN' : '中';
+  $('#lang').title = LANG === 'zh' ? 'Switch to English' : '切换到中文';
+}
+
+/** Redraw everything in another language. */
+function setLang(lang) {
+  LANG = lang === 'zh' ? 'zh' : 'en';
+  localStorage.setItem('agentroom-lang', LANG); // only so the next page load starts in the right one
+  paintChrome();
+  mesh.relabel();
+  renderSidebar();
+  if (S.loaded) renderMain();
+  $('#members').replaceChildren(); // its frame holds words too
+  renderMembers();
+}
+
 async function init() {
+  paintChrome();
   $('#new-room').addEventListener('click', newRoom);
   $('#manage-agents').addEventListener('click', manageAgents);
+  $('#lang').addEventListener('click', act(async () => {
+    const { lang } = await api('/api/settings', 'PATCH', { lang: LANG === 'zh' ? 'en' : 'zh' });
+    setLang(lang);
+  }));
   const themeBtn = $('#theme');
   const paintTheme = () => { themeBtn.textContent = document.documentElement.dataset.theme === 'light' ? '☾' : '☀'; };
   themeBtn.addEventListener('click', () => {
@@ -1028,7 +1091,7 @@ async function init() {
   } catch (e) {
     S.loaded = true;
     renderMain();
-    toast(`无法连接 Hub：${e.message}`);
+    toast(tr('Cannot reach the hub: {error}', { error: e.message }));
   }
   connect();
 }

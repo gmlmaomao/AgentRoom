@@ -6,6 +6,7 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import readline from 'node:readline';
+import { translate } from '../public/i18n.js';
 import { carryOnPrompt, protocolText, wakePrompt } from './prompts.js';
 
 const clip = (s, n = 400) => {
@@ -58,21 +59,21 @@ const claude = {
 
   handle(evt, st, emit) {
     if (evt.session_id) st.session = evt.session_id;
-    const sub = evt.parent_tool_use_id ? '子代理 · ' : '';
+    const sub = evt.parent_tool_use_id ? st.t('Subagent · ') : '';
     if (evt.type === 'system' && evt.subtype === 'init') {
       st.init = true;
-      emit('info', '会话就绪', [evt.model, evt.permissionMode].filter(Boolean).join(' · '));
+      emit('info', st.t('Session ready'), [evt.model, evt.permissionMode].filter(Boolean).join(' · '));
     } else if (evt.type === 'assistant') {
       for (const b of evt.message?.content || []) {
         if (b.type === 'tool_use') emit('tool', sub + toolLabel(b.name), toolDetail(b.input));
-        else if (b.type === 'text' && b.text?.trim()) emit('text', `${sub}说明`, clip(b.text, 600));
+        else if (b.type === 'text' && b.text?.trim()) emit('text', `${sub}${st.t('Note')}`, clip(b.text, 600));
       }
     } else if (evt.type === 'user') {
       const content = evt.message?.content;
       for (const b of Array.isArray(content) ? content : []) {
         if (b.type !== 'tool_result' || !b.is_error) continue;
         const text = Array.isArray(b.content) ? b.content.map((c) => c.text || '').join(' ') : b.content;
-        emit('error', `${sub}工具报错`, clip(text));
+        emit('error', `${sub}${st.t('Tool error')}`, clip(text));
       }
     } else if (evt.type === 'result') {
       if (typeof evt.total_cost_usd === 'number') st.costUsd = evt.total_cost_usd;
@@ -124,7 +125,7 @@ const agy = {
     if (cid) st.session = cid;
     if (evt.event === 'init') {
       st.init = true;
-      emit('info', '会话就绪', evt.init?.permission_mode || '');
+      emit('info', st.t('Session ready'), evt.init?.permission_mode || '');
     } else if (evt.event === 'step_update') {
       const s = evt.step_update || {};
       if (s.step_type === 'user_input') return;
@@ -133,7 +134,7 @@ const agy = {
         if (s.state === 'DONE') {
           const text = st.partial.get(s.step_index).trim();
           st.partial.delete(s.step_index);
-          if (text) emit('text', '说明', clip(text, 600));
+          if (text) emit('text', st.t('Note'), clip(text, 600));
         }
         return;
       }
@@ -150,7 +151,7 @@ const agy = {
         emit('tool', label, detail);
       }
       if (/ERROR|FAIL/i.test(s.state || '')) {
-        emit('error', `${label} 失败`, clip(String(info.error?.message || detail).split('\n')[0]));
+        emit('error', st.t('{label} failed', { label }), clip(String(info.error?.message || detail).split('\n')[0]));
       }
     } else if (evt.event === 'result') {
       const r = evt.result || {};
@@ -158,7 +159,7 @@ const agy = {
       if (r.status && r.status !== 'SUCCESS') st.error = clip(`${r.status}: ${r.error || r.response || ''}`, 1000);
       else if (typeof r.response === 'string' && r.response.trim()) {
         st.texts.push(r.response.trim());
-        if (denied) emit('error', '有操作被自动拒绝', `需要权限：${denied}`);
+        if (denied) emit('error', st.t('An action was refused automatically'), st.t('Needs permission: {what}', { what: denied }));
       } else if (denied) {
         // Nobody is there to approve a prompt, so agy denied the action and
         // gave up without a reply. runTurn asks it once to carry on without.
@@ -210,14 +211,14 @@ const codex = {
     const flush = (asReply) => {
       if (!st.held) return;
       if (asReply) st.texts.push(st.held);
-      else emit('text', '说明', clip(st.held, 600));
+      else emit('text', st.t('Note'), clip(st.held, 600));
       st.held = null;
     };
 
     if (evt.type === 'thread.started') {
       st.session = evt.thread_id;
       st.init = true;
-      emit('info', '会话就绪', '');
+      emit('info', st.t('Session ready'), '');
     } else if (evt.type === 'item.started' || evt.type === 'item.updated' || evt.type === 'item.completed') {
       const it = evt.item || {};
       const ended = evt.type === 'item.completed';
@@ -228,7 +229,7 @@ const codex = {
         if (!ended || !text) return;
         flush(false);
         if (it.phase === 'final_answer') st.texts.push(text);
-        else if (it.phase) emit('text', '说明', clip(text, 600));
+        else if (it.phase) emit('text', st.t('Note'), clip(text, 600));
         else st.held = text;
       } else if (it.type === 'reasoning') {
         // The model's private notes; not part of the room's record.
@@ -236,25 +237,25 @@ const codex = {
         if (first) emit('tool', 'shell', shellCommand(it.command));
         if (ended && typeof it.exit_code === 'number' && it.exit_code !== 0) {
           const tail = String(it.aggregated_output || '').trim().split('\n').at(-1);
-          emit('error', `命令退出码 ${it.exit_code}`, clip(tail || shellCommand(it.command)));
+          emit('error', st.t('Exit code {code}', { code: it.exit_code }), clip(tail || shellCommand(it.command)));
         }
       } else if (it.type === 'file_change') {
         if (!ended) return;
         const files = (it.changes || []).map((c) => `${c.kind || 'update'} ${c.path}`).join('，');
-        emit(it.status === 'failed' ? 'error' : 'tool', it.status === 'failed' ? '修改文件失败' : '修改文件', clip(files));
+        emit(it.status === 'failed' ? 'error' : 'tool', it.status === 'failed' ? st.t('File edit failed') : st.t('Edit files'), clip(files));
       } else if (it.type === 'mcp_tool_call') {
         const label = `${it.server} · ${it.tool}`;
         if (first) emit('tool', label, toolDetail(it.arguments));
         if (ended && it.status === 'failed') {
           const said = it.error?.message || (it.result?.content || []).map((c) => c.text || '').join(' ');
-          emit('error', `${label} 失败`, clip(said));
+          emit('error', st.t('{label} failed', { label }), clip(said));
         }
       } else if (it.type === 'web_search') {
         if (first) emit('tool', 'web_search', clip(it.query));
       } else if (it.type === 'todo_list') {
-        if (first) emit('tool', '计划', clip((it.items || []).map((i) => `${i.completed ? '☑' : '☐'} ${i.text}`).join('  ')));
+        if (first) emit('tool', st.t('Plan'), clip((it.items || []).map((i) => `${i.completed ? '☑' : '☐'} ${i.text}`).join('  ')));
       } else if (it.type === 'error') {
-        if (ended || first) emit('error', '错误', clip(it.message));
+        if (ended || first) emit('error', st.t('Error'), clip(it.message));
       } else if (first) {
         const { id, type, status, ...rest } = it;
         emit('tool', String(type || 'step'), toolDetail(rest));
@@ -263,18 +264,19 @@ const codex = {
       flush(true);
       const u = evt.usage;
       if (u) {
-        const cached = u.cached_input_tokens ? `（其中缓存 ${kTokens(u.cached_input_tokens)}）` : '';
-        emit('info', '用量', `输入 ${kTokens(u.input_tokens || 0)}${cached} · 输出 ${kTokens(u.output_tokens || 0)} tokens`);
+        const cached = u.cached_input_tokens ? st.t(' ({n} cached)', { n: kTokens(u.cached_input_tokens) }) : '';
+        emit('info', st.t('Usage'), st.t('input {input}{cached} · output {output} tokens',
+          { input: kTokens(u.input_tokens || 0), cached, output: kTokens(u.output_tokens || 0) }));
       }
       st.done = true;
     } else if (evt.type === 'turn.failed') {
       flush(false);
-      st.error = clip(evt.error?.message || st.lastError || 'Codex 回合失败', 1000);
+      st.error = clip(evt.error?.message || st.lastError || st.t('The Codex turn failed'), 1000);
       st.done = true;
     } else if (evt.type === 'error') {
       // Often a retry notice ("Reconnecting… 1/5"), so it does not end the turn.
       st.lastError = clip(evt.message, 600);
-      emit('error', '错误', st.lastError);
+      emit('error', st.t('Error'), st.lastError);
     }
   },
 };
@@ -310,7 +312,7 @@ function childEnv(cfg, extra) {
  * onDone({text, error, costUsd, cancelled}).
  */
 export function runTurn({ bin, room, agent, member, members, batch, mcpUrl, timeoutMs,
-  newSessionId, onSession, onActivity, onDone }) {
+  newSessionId, onSession, onActivity, onDone, t = (text, params) => translate('en', text, params) }) {
   const driver = DRIVERS[agent.driver];
   const cfg = agent.config || {};
   let child = null;
@@ -344,7 +346,7 @@ export function runTurn({ bin, room, agent, member, members, batch, mcpUrl, time
     killTimer = setTimeout(() => kill('SIGKILL'), 4000);
   };
 
-  const timeout = setTimeout(() => cancel(`超过 ${Math.round(timeoutMs / 60000)} 分钟未完成，已终止`), timeoutMs);
+  const timeout = setTimeout(() => cancel(t('Stopped: not finished after {n} minutes', { n: Math.round(timeoutMs / 60000) })), timeoutMs);
 
   let askedToCarryOn = false;
 
@@ -358,7 +360,7 @@ export function runTurn({ bin, room, agent, member, members, batch, mcpUrl, time
     });
     const spec = driver.build({ bin, cfg, sessionRef, newSessionId, prompt, protocol, mcpUrl });
     const st = { init: false, done: false, session: null, texts: [], error: null, costUsd: null,
-      partial: new Map(), seen: new Set(), held: null, lastError: null, denied: null };
+      partial: new Map(), seen: new Set(), held: null, lastError: null, denied: null, t };
     let stderrTail = '';
     let savedSession = sessionRef;
 
@@ -370,10 +372,10 @@ export function runTurn({ bin, room, agent, member, members, batch, mcpUrl, time
         detached: true,
       });
     } catch (e) {
-      return finish({ error: `无法启动 ${spec.bin}：${e.message}` });
+      return finish({ error: t('Could not start {bin}: {error}', { bin: spec.bin, error: e.message }) });
     }
     const proc = child;
-    proc.on('error', (e) => finish({ error: `无法启动 ${spec.bin}：${e.message}` }));
+    proc.on('error', (e) => finish({ error: t('Could not start {bin}: {error}', { bin: spec.bin, error: e.message }) }));
     proc.stdin.on('error', () => { /* the CLI may exit before reading stdin */ });
     proc.stdin.end(spec.stdin ?? '');
     proc.stderr.on('data', (d) => { stderrTail = (stderrTail + d).slice(-1500); });
@@ -399,23 +401,25 @@ export function runTurn({ bin, room, agent, member, members, batch, mcpUrl, time
         // A saved session the CLI no longer knows: start a fresh one, once.
         if (sessionRef && !st.init && !isRetry) {
           onSession(null);
-          emit('info', '原会话无法恢复，已新建会话', clip(stderrTail, 200));
+          emit('info', t('The earlier conversation could not be resumed; started a new one'), clip(stderrTail, 200));
           return attempt(null, true);
         }
-        const why = signal ? `被信号 ${signal} 终止` : `退出码 ${code}`;
+        const why = signal ? t('killed by signal {signal}', { signal }) : t('exit code {code}', { code });
         const said = st.lastError || stderrTail;
-        return finish({ error: `${agent.display} 未返回结果（${why}）${said ? `：${clip(said, 600)}` : ''}`,
-          costUsd: st.costUsd });
+        const error = said
+          ? t('{name} returned no result ({why}): {detail}', { name: agent.display, why, detail: clip(said, 600) })
+          : t('{name} returned no result ({why})', { name: agent.display, why });
+        return finish({ error, costUsd: st.costUsd });
       }
       if (st.denied && !st.error) {
         // The CLI stopped at a permission prompt nobody could answer. Rather
         // than end the turn empty-handed, have it finish what it can, once.
         if (!askedToCarryOn && st.session) {
           askedToCarryOn = true;
-          emit('error', '有操作被自动拒绝', `需要权限：${st.denied}。已让它跳过这些操作继续`);
+          emit('error', t('An action was refused automatically'), t('Needs permission: {what}. It was told to carry on without.', { what: st.denied }));
           return attempt(st.session, true, carryOnPrompt(st.denied));
         }
-        st.error = `有操作需要权限（${st.denied}），无人值守时被自动拒绝，没有产出回复。可在成员设置里把权限模式改为「自动模式」，或在额外参数里放行`;
+        st.error = t('An action needed permission ({what}) and was refused because nobody is there to approve it, so there is no reply. Switch its permission mode to Auto in the member settings, or allow the action in its extra arguments.', { what: st.denied });
       }
       finish({ text: st.texts.join('\n\n') || null, error: st.error, costUsd: st.costUsd });
     });

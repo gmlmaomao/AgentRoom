@@ -7,6 +7,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { translate } from '../public/i18n.js';
 import { baseUrl, detectBins } from './config.js';
 import { parseJson } from './db.js';
 import { SILENT_RE } from './prompts.js';
@@ -31,10 +32,11 @@ const DRIVER_BIN = Object.fromEntries(DEFAULT_AGENTS.map((a) => [a.driver, a.bin
 // What an open session of each CLI is called when it joins by itself. The
 // names differ from the hub-run agents above on purpose: @claude is started by
 // the hub, @cc is a conversation somebody already has open.
+const L = (text) => text; // marks a string that is translated where it is used
 const SESSION_KINDS = {
-  claude: { base: 'cc', display: 'Claude 会话' },
-  codex: { base: 'cx', display: 'Codex 会话' },
-  antigravity: { base: 'agy', display: 'Antigravity 会话' },
+  claude: { base: 'cc', display: L('Claude session') },
+  codex: { base: 'cx', display: L('Codex session') },
+  antigravity: { base: 'agy', display: L('Antigravity session') },
 };
 const PRESENT_MS = 30 * 60_000;
 const realDir = (dir) => { try { return fs.realpathSync(dir); } catch { return dir; } };
@@ -121,18 +123,32 @@ export class Hub extends EventEmitter {
     this.lastWake = new Map();     // key(room, agent) -> time the wake command last ran
     this.lastTouch = new Map();
     this.dirtyRooms = new Set();
+    // One language for everything the hub says: the page, its own messages
+    // and the command line. English unless someone switched it.
+    this.lang = (this.meta('lang') || config.lang) === 'zh' ? 'zh' : 'en';
     this.recover();
     this.seed();
   }
 
   publish(type, data) { this.emit('event', { type, ...data }); }
 
+  /** `text` in the hub's language; {name} placeholders are filled from `params`. */
+  t(text, params) { return translate(this.lang, text, params); }
+
+  setLang(lang) {
+    if (lang !== 'en' && lang !== 'zh') throw new HubError(400, this.t('Unknown language: {lang}. Use en or zh.', { lang }));
+    this.lang = lang;
+    this.setMeta('lang', lang);
+    this.publish('settings', { lang });
+    return { lang };
+  }
+
   /** Turns that were running when the hub last stopped can never finish. */
   recover() {
     const stale = this.store.all("SELECT id, room_id, agent FROM turns WHERE status='running'");
     for (const t of stale) {
       this.store.run("UPDATE turns SET status='error', error=?, ended_at=? WHERE id=?",
-        'Hub 重启时该回合仍在运行，已中断', Date.now(), t.id);
+        this.t('The hub restarted while this turn was running, so it was interrupted'), Date.now(), t.id);
     }
   }
 
@@ -146,7 +162,7 @@ export class Hub extends EventEmitter {
     const mark = (name) => this.store.run("INSERT OR IGNORE INTO meta(key,value) VALUES(?, '1')", `seeded:${name}`);
     if (!offered('user')) {
       // A database from before the meta table already has its human.
-      if (!this.humanName()) this.saveAgent({ name: 'user', display: '我', kind: 'human', driver: 'human' });
+      if (!this.humanName()) this.saveAgent({ name: 'user', display: this.t('Me'), kind: 'human', driver: 'human' });
       mark('user');
     }
     for (const { bin, ...agent } of DEFAULT_AGENTS) {
@@ -168,11 +184,11 @@ export class Hub extends EventEmitter {
 
   saveAgent(input) {
     const name = String(input.name || '').trim().toLowerCase();
-    if (!NAME_RE.test(name)) throw new HubError(400, '名称只能用小写字母、数字、- 和 _，最长 32 位');
-    if (name === 'all' || name === 'system') throw new HubError(400, `"${name}" 是保留名称`);
+    if (!NAME_RE.test(name)) throw new HubError(400, this.t('A name may use lowercase letters, digits, - and _ only, 32 characters at most'));
+    if (name === 'all' || name === 'system') throw new HubError(400, this.t('"{name}" is a reserved name', { name }));
     const old = this.getAgent(name);
     const driver = input.driver ?? old?.driver ?? 'attached';
-    if (!DRIVER_NAMES.includes(driver)) throw new HubError(400, `未知的接入方式：${driver}`);
+    if (!DRIVER_NAMES.includes(driver)) throw new HubError(400, this.t('Unknown connection type: {driver}', { driver }));
     const kind = input.kind ?? old?.kind ?? (driver === 'human' ? 'human' : 'custom');
     const display = String(input.display ?? old?.display ?? name).trim().slice(0, 40) || name;
     const config = input.config ? cleanConfig(input.config) : (old?.config ?? {});
@@ -193,7 +209,7 @@ export class Hub extends EventEmitter {
 
   deleteAgent(name) {
     const agent = this.getAgent(name);
-    if (!agent) throw new HubError(404, '没有这个成员');
+    if (!agent) throw new HubError(404, this.t('No such member'));
     for (const r of this.roomsOf(name)) this.removeMember(r.id, name);
     this.store.run('DELETE FROM agents WHERE name=?', name);
     this.publish('agents', { agents: this.listAgents() });
@@ -242,19 +258,19 @@ export class Hub extends EventEmitter {
 
   resolveCwd(cwd) {
     let dir = String(cwd || '').trim();
-    if (!dir) throw new HubError(400, '请填写项目目录');
+    if (!dir) throw new HubError(400, this.t('Enter a project directory'));
     if (dir === '~' || dir.startsWith('~/')) dir = path.join(os.homedir(), dir.slice(1));
-    if (!path.isAbsolute(dir)) throw new HubError(400, '项目目录必须是绝对路径');
+    if (!path.isAbsolute(dir)) throw new HubError(400, this.t('The project directory must be an absolute path'));
     dir = path.resolve(dir);
     let stat = null;
     try { stat = fs.statSync(dir); } catch { /* reported below */ }
-    if (!stat?.isDirectory()) throw new HubError(400, `目录不存在：${dir}`);
+    if (!stat?.isDirectory()) throw new HubError(400, this.t('No such directory: {dir}', { dir }));
     return dir;
   }
 
   createRoom({ name, cwd, members }) {
     name = String(name || '').trim().slice(0, 60);
-    if (!name) throw new HubError(400, '请填写房间名称');
+    if (!name) throw new HubError(400, this.t('Enter a room name'));
     const dir = this.resolveCwd(cwd);
     const id = `r-${crypto.randomBytes(4).toString('hex')}`;
     this.store.run('INSERT INTO rooms(id,name,cwd,created_at) VALUES(?,?,?,?)', id, name, dir, Date.now());
@@ -267,10 +283,10 @@ export class Hub extends EventEmitter {
 
   updateRoom(id, patch) {
     const room = this.getRoom(id);
-    if (!room) throw new HubError(404, '没有这个房间');
+    if (!room) throw new HubError(404, this.t('No such room'));
     if (patch.name !== undefined) {
       const name = String(patch.name).trim().slice(0, 60);
-      if (!name) throw new HubError(400, '请填写房间名称');
+      if (!name) throw new HubError(400, this.t('Enter a room name'));
       this.store.run('UPDATE rooms SET name=? WHERE id=?', name, id);
     }
     if (patch.cwd !== undefined) {
@@ -298,7 +314,7 @@ export class Hub extends EventEmitter {
   }
 
   deleteRoom(id) {
-    if (!this.getRoom(id)) throw new HubError(404, '没有这个房间');
+    if (!this.getRoom(id)) throw new HubError(404, this.t('No such room'));
     for (const [k, run] of this.running) if (k.startsWith(`${id}\n`)) run.ctl.cancel();
     for (const w of [...this.waiters]) if (w.roomId === id) w.resolve(null);
     for (const t of ['members', 'messages', 'turns', 'activity', 'tasks']) {
@@ -323,9 +339,9 @@ export class Hub extends EventEmitter {
   }
 
   addMember(roomId, agentName, { quiet = false } = {}) {
-    if (!this.getRoom(roomId)) throw new HubError(404, '没有这个房间');
+    if (!this.getRoom(roomId)) throw new HubError(404, this.t('No such room'));
     const agent = this.getAgent(agentName);
-    if (!agent) throw new HubError(404, `没有这个成员：${agentName}`);
+    if (!agent) throw new HubError(404, this.t('No such member: {name}', { name: agentName }));
     if (this.member(roomId, agent.name)) return;
     // Someone who joins later starts from "now"; the history stays readable.
     const last = this.store.get('SELECT MAX(id) AS id FROM messages WHERE room_id=?', roomId)?.id || 0;
@@ -347,7 +363,7 @@ export class Hub extends EventEmitter {
 
   /** Forget the agent's CLI conversation so its next turn starts clean. */
   resetSession(roomId, agentName) {
-    if (!this.member(roomId, agentName)) throw new HubError(404, '该成员不在房间里');
+    if (!this.member(roomId, agentName)) throw new HubError(404, this.t('That member is not in the room'));
     this.store.run('UPDATE members SET session_ref=NULL, session_cost=0 WHERE room_id=? AND agent=?', roomId, agentName);
     this.touchRoom(roomId);
   }
@@ -434,13 +450,13 @@ export class Hub extends EventEmitter {
 
   postMessage({ roomId, sender, text, to = [], kind = 'chat', turnId = null }) {
     const room = this.getRoom(roomId);
-    if (!room) throw new HubError(404, '没有这个房间');
+    if (!room) throw new HubError(404, this.t('No such room'));
     text = String(text ?? '').trim();
-    if (!text) throw new HubError(400, '消息不能为空');
-    if (text.length > MAX_TEXT) text = `${text.slice(0, MAX_TEXT)}\n…（内容过长，已截断）`;
+    if (!text) throw new HubError(400, this.t('A message cannot be empty'));
+    if (text.length > MAX_TEXT) text = `${text.slice(0, MAX_TEXT)}\n${this.t('…(too long; cut off here)')}`;
     const from = kind === 'system' ? null : this.getAgent(sender);
     if (kind !== 'system') {
-      if (!from) throw new HubError(404, `没有这个成员：${sender}`);
+      if (!from) throw new HubError(404, this.t('No such member: {name}', { name: sender }));
       if (!this.member(roomId, from.name)) this.addMember(roomId, from.name);
     }
     const targets = kind === 'system' ? [] : this.computeTargets(roomId, from, text, to);
@@ -470,7 +486,7 @@ export class Hub extends EventEmitter {
       this.publish('rooms', { rooms: this.listRooms() });
       this.postMessage({
         roomId, kind: 'system',
-        text: `agent 之间已连续互相唤醒 ${room.hopLimit} 次，自动唤醒已暂停。确认它们没有陷入循环后，点「继续」恢复。`,
+        text: this.t('Agents have woken each other {n} times in a row, so waking is paused. Once you are sure they are not looping, press Resume.', { n: room.hopLimit }),
       });
     } else if (after.hops !== room.hops) {
       this.publish('rooms', { rooms: this.listRooms() });
@@ -594,7 +610,7 @@ export class Hub extends EventEmitter {
     const spec = SESSION_KINDS[kind];
     let name = as ? String(as).trim().toLowerCase() : this.whoami({ kind, session });
     if (!name) {
-      if (!spec) throw new HubError(400, '认不出是哪个 agent 在执行这条命令，请加上 --as <名字>');
+      if (!spec) throw new HubError(400, this.t('Cannot tell which agent is running this command. Add --as <name>.'));
       for (let n = 1; !name; n++) {
         const candidate = n === 1 ? spec.base : `${spec.base}${n}`;
         const taken = this.getAgent(candidate);
@@ -602,12 +618,12 @@ export class Hub extends EventEmitter {
       }
     }
     const agent = this.getAgent(name);
-    if (agent?.driver === 'human') throw new HubError(400, `@${name} 是人类成员的名称，请换一个`);
+    if (agent?.driver === 'human') throw new HubError(400, this.t('@{name} is the name of the human member. Pick another.', { name }));
     if (!agent) {
       const n = spec && name.startsWith(spec.base) ? name.slice(spec.base.length) : null;
       this.saveAgent({
         name, driver: 'attached', kind: kind || 'custom',
-        display: display || (n !== null && /^\d*$/.test(n) ? `${spec.display}${n ? ` ${n}` : ''}` : name),
+        display: display || (n !== null && /^\d*$/.test(n) ? `${this.t(spec.display)}${n ? ` ${n}` : ''}` : name),
       });
     }
     if (key) this.setMeta(key, name);
@@ -721,12 +737,12 @@ export class Hub extends EventEmitter {
     if (!bin) {
       this.running.set(k, { turnId, ctl: { cancel() {} } });
       this.publish('turn', { roomId: room.id, turn: this.getTurn(turnId) });
-      return done({ error: `找不到 ${agent.display} 的命令行程序，请在成员设置里填写可执行文件路径` });
+      return done({ error: this.t('The CLI for {name} was not found. Enter the path to its executable in the member settings.', { name: agent.display }) });
     }
     if (!fs.existsSync(room.cwd)) {
       this.running.set(k, { turnId, ctl: { cancel() {} } });
       this.publish('turn', { roomId: room.id, turn: this.getTurn(turnId) });
-      return done({ error: `项目目录不存在：${room.cwd}` });
+      return done({ error: this.t('The project directory does not exist: {dir}', { dir: room.cwd }) });
     }
 
     const run = { turnId, ctl: null };
@@ -738,6 +754,7 @@ export class Hub extends EventEmitter {
       members: this.membersDetailed(room.id),
       mcpUrl: `${baseUrl(this.config)}/mcp?agent=${encodeURIComponent(agent.name)}&room=${encodeURIComponent(room.id)}`,
       timeoutMs: this.config.turnTimeoutMs,
+      t: (text, params) => this.t(text, params),
       newSessionId: crypto.randomUUID(),
       onSession: (ref) => {
         // A different session starts its cost counter from zero.
@@ -778,7 +795,7 @@ export class Hub extends EventEmitter {
     if (!this.getRoom(roomId) || !this.member(roomId, agentName)) return;
     if (text && !SILENT_RE.test(text)) this.postMessage({ roomId, sender: agentName, text, turnId });
     if (error) {
-      this.postMessage({ roomId, kind: 'system', turnId, text: `@${agentName} 这一回合没有完成：${error}` });
+      this.postMessage({ roomId, kind: 'system', turnId, text: this.t('@{name} did not finish this turn: {error}', { name: agentName, error }) });
     }
     // Messages that arrived while it was working are waiting for it.
     setImmediate(() => this.pump(roomId, agentName));
@@ -807,11 +824,11 @@ export class Hub extends EventEmitter {
   /** Give a failed or cancelled turn's messages back to the agent. */
   retryTurn(turnId) {
     const turn = this.getTurn(turnId);
-    if (!turn) throw new HubError(404, '没有这个回合');
-    if (turn.status === 'running') throw new HubError(409, '该回合仍在运行');
+    if (!turn) throw new HubError(404, this.t('No such turn'));
+    if (turn.status === 'running') throw new HubError(409, this.t('That turn is still running'));
     const m = this.member(turn.roomId, turn.agent);
-    if (!m) throw new HubError(404, '该成员已不在房间里');
-    if (!turn.triggerIds.length) throw new HubError(400, '这个回合没有可重新投递的消息');
+    if (!m) throw new HubError(404, this.t('That member is no longer in the room'));
+    if (!turn.triggerIds.length) throw new HubError(400, this.t('This turn has no messages to deliver again'));
     const back = Math.min(...turn.triggerIds) - 1;
     if (back < m.lastSeenId) {
       this.store.run('UPDATE members SET last_seen_id=? WHERE room_id=? AND agent=?', back, turn.roomId, turn.agent);
@@ -838,10 +855,10 @@ export class Hub extends EventEmitter {
   tasks(roomId) { return this.store.all('SELECT * FROM tasks WHERE room_id=? ORDER BY id', roomId).map(mapTask); }
 
   createTask(roomId, { title, detail, assignee, status, createdBy }) {
-    if (!this.getRoom(roomId)) throw new HubError(404, '没有这个房间');
+    if (!this.getRoom(roomId)) throw new HubError(404, this.t('No such room'));
     title = String(title || '').trim().slice(0, 200);
-    if (!title) throw new HubError(400, '请填写任务标题');
-    if (status && !TASK_STATUS.includes(status)) throw new HubError(400, `status 只能是 ${TASK_STATUS.join(' / ')}`);
+    if (!title) throw new HubError(400, this.t('Enter a task title'));
+    if (status && !TASK_STATUS.includes(status)) throw new HubError(400, this.t('status must be one of: {values}', { values: TASK_STATUS.join(' / ') }));
     const now = Date.now();
     const { id } = this.store.run(
       'INSERT INTO tasks(room_id,title,detail,status,assignee,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)',
@@ -852,9 +869,9 @@ export class Hub extends EventEmitter {
 
   updateTask(id, patch) {
     const task = mapTask(this.store.get('SELECT * FROM tasks WHERE id=?', Number(id)));
-    if (!task) throw new HubError(404, '没有这个任务');
+    if (!task) throw new HubError(404, this.t('No such task'));
     if (patch.status !== undefined && !TASK_STATUS.includes(patch.status)) {
-      throw new HubError(400, `status 只能是 ${TASK_STATUS.join(' / ')}`);
+      throw new HubError(400, this.t('status must be one of: {values}', { values: TASK_STATUS.join(' / ') }));
     }
     const title = patch.title !== undefined ? String(patch.title).trim().slice(0, 200) || task.title : task.title;
     const detail = patch.detail !== undefined ? (String(patch.detail || '').slice(0, 4000) || null) : task.detail;
@@ -866,7 +883,7 @@ export class Hub extends EventEmitter {
 
   deleteTask(id) {
     const task = mapTask(this.store.get('SELECT * FROM tasks WHERE id=?', Number(id)));
-    if (!task) throw new HubError(404, '没有这个任务');
+    if (!task) throw new HubError(404, this.t('No such task'));
     this.store.run('DELETE FROM tasks WHERE id=?', task.id);
     this.publish('tasks', { roomId: task.roomId, tasks: this.tasks(task.roomId) });
   }
@@ -886,7 +903,7 @@ export class Hub extends EventEmitter {
 
   roomSnapshot(id) {
     const room = this.getRoom(id);
-    if (!room) throw new HubError(404, '没有这个房间');
+    if (!room) throw new HubError(404, this.t('No such room'));
     return {
       room,
       members: this.membersDetailed(id),
@@ -903,6 +920,7 @@ export class Hub extends EventEmitter {
       human: this.humanName(),
       bins: this.bins,
       url: baseUrl(this.config),
+      lang: this.lang,
     };
   }
 }

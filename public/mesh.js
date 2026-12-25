@@ -20,15 +20,20 @@ function svg(tag, attrs = {}, text) {
 const pair = (a, b) => (a < b ? `${a}\n${b}` : `${b}\n${a}`);
 
 /**
- * Returns {el, update, pulse}. `update` takes the room's members (with
+ * Returns {el, update, pulse, relabel}. `update` takes the room's members (with
  * `agent`, `display`, `mono`, `color`, `status`, `pending`) and its messages;
  * `pulse(sender, targets)` sends a spark for one message.
  */
-export function createMesh() {
+export function createMesh({ tr = (text) => text } = {}) {
   const el = document.createElement('div');
   el.className = 'mesh';
-  el.title = '点击回放最近的消息流向';
-  const root = svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': '成员之间的消息链路' });
+  const root = svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img' });
+  /** Set the words on the mesh; called again when the language changes. */
+  const relabel = () => {
+    el.title = tr('Click to replay recent traffic');
+    root.setAttribute('aria-label', tr('Who is talking to whom in this room'));
+  };
+  relabel();
   const defs = svg('defs');
   const edgeLayer = svg('g');
   const sparkLayer = svg('g');
@@ -165,5 +170,5 @@ export function createMesh() {
     recent.forEach((m, i) => setTimeout(() => pulse(m.sender, m.targets), i * 420));
   });
 
-  return { el, update, pulse };
+  return { el, update, pulse, relabel };
 }

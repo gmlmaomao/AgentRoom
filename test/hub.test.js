@@ -83,7 +83,9 @@ before(async () => {
   tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agentroom-test-')));
   log = path.join(tmp, 'fake.log');
   process.env.CLAUDECODE = '1'; // must not leak into the agents the hub starts
-  app = await startHub({ home: tmp, dbFile: ':memory:', port: 0, bins: { claude: FAKE_CLAUDE, agy: FAKE_AGY, codex: FAKE_CODEX } });
+  // Most assertions below quote the Chinese texts, so this hub speaks Chinese.
+  // The English default has its own tests in "languages".
+  app = await startHub({ home: tmp, dbFile: ':memory:', port: 0, lang: 'zh', bins: { claude: FAKE_CLAUDE, agy: FAKE_AGY, codex: FAKE_CODEX } });
 });
 
 after(async () => {
@@ -505,7 +507,7 @@ describe('pieces that run in the agent\'s own session', () => {
   // A shell that no agent CLI started, unless `env` adds one's marks.
   const shellEnv = (extra = {}) => {
     const env = { ...process.env, AGENTROOM_URL: app.url };
-    for (const k of Object.keys(env)) if (/^(CLAUDECODE$|CLAUDE_CODE_|CODEX_|ANTIGRAVITY_)/.test(k)) delete env[k];
+    for (const k of Object.keys(env)) if (/^(CLAUDECODE$|CLAUDE_CODE_|CODEX_|ANTIGRAVITY_|AGENTROOM_LANG$)/.test(k)) delete env[k];
     return { ...env, ...extra };
   };
   const run = (args, input = '', { env, cwd } = {}) => new Promise((resolve) => {
@@ -670,7 +672,7 @@ describe('running the hub in the background', () => {
     const probe = await startHub({ home: path.join(home, 'probe'), dbFile: ':memory:', port: 0, bins: {} });
     const port = String(new URL(probe.url).port);
     await probe.close();
-    const env = { ...process.env, AGENTROOM_HOME: home, AGENTROOM_PORT: port };
+    const env = { ...process.env, AGENTROOM_HOME: home, AGENTROOM_PORT: port, AGENTROOM_LANG: 'zh' };
     delete env.AGENTROOM_URL;
     const cli = (...args) => new Promise((resolve) => {
       const child = spawn(process.execPath, [CLI, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -708,5 +710,97 @@ describe('running the hub in the background', () => {
       await cli('stop');
       fs.rmSync(home, { recursive: true, force: true });
     }
+  });
+});
+
+describe('languages', () => {
+  const read = (rel) => fs.readFileSync(path.join(here, '..', rel), 'utf8');
+  const sources = ['src', 'public', 'bin'].flatMap((dir) => fs.readdirSync(path.join(here, '..', dir))
+    .filter((f) => /\.(js|html)$/.test(f)).map((f) => `${dir}/${f}`));
+
+  test('English unless switched; the switch reaches the page, the hub and the CLI, and survives a restart', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agentroom-lang-'));
+    const cli = (args, env = {}) => new Promise((resolve) => {
+      const clean = { ...process.env, AGENTROOM_HOME: home, ...env };
+      for (const k of Object.keys(clean)) if (/^(CLAUDECODE$|CLAUDE_CODE_|CODEX_|ANTIGRAVITY_)/.test(k) || (k === 'AGENTROOM_LANG' && !('AGENTROOM_LANG' in env))) delete clean[k];
+      const child = spawn(process.execPath, [CLI, ...args], { env: clean, cwd: home });
+      let out = '';
+      child.stdout.on('data', (d) => { out += d; });
+      child.stderr.on('data', (d) => { out += d; });
+      child.on('close', (code) => resolve({ code, out }));
+      child.stdin.end('');
+    });
+    let hub2 = await startHub({ home, port: 0, bins: {} });
+    try {
+      const at = { AGENTROOM_URL: hub2.url };
+      const get = async (p, init) => { const r = await fetch(hub2.url + p, init); return { status: r.status, body: await r.json() }; };
+      const patch = (lang) => get('/api/settings', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ lang }) });
+
+      assert.equal((await get('/api/state')).body.lang, 'en');
+      assert.equal(hub2.hub.getAgent('user').display, 'Me');
+      assert.equal((await get('/api/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).body.error, 'Enter a room name');
+      assert.match((await cli(['--help'], at)).out, /^AgentRoom — coding agents and you, working in one room/);
+      const joined = await cli(['join', 'lang-room', '--as', 'en1'], at);
+      assert.match(joined.out, /^Created and joined the room "lang-room"\. Your name here is @en1\.\nOther members: @user \(human, owns the project\)/);
+      assert.match(joined.out, /^Now do this:$/m);
+      assert.match((await cli(['wait', '--as', 'en1', '--timeout', '1'], at)).out, /^No message for you in this time\./);
+      assert.match((await cli(['prompt'], at)).out, /^Run `.* join` in the terminal, then follow the instructions it prints\.\n$/);
+      assert.match((await cli(['nonsense'], at)).out, /^Unknown command: nonsense/);
+      const sent = await cli(['send', '--as', 'en1', '--room', 'lang-room', 'hello @user'], at);
+      assert.match(sent.out, /^Sent #\d+, waking: @user/);
+
+      // The page's button and `agentroom lang` set the same thing.
+      const events = [];
+      hub2.hub.on('event', (e) => { if (e.type === 'settings') events.push(e.lang); });
+      assert.equal((await patch('fr')).status, 400);
+      assert.deepEqual((await patch('zh')).body, { lang: 'zh' });
+      assert.equal((await get('/api/state')).body.lang, 'zh');
+      assert.equal((await get('/api/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).body.error, '请填写房间名称');
+      assert.match((await cli(['wait', '--as', 'en1', '--timeout', '1'], at)).out, /这段时间没有发给你的消息/, 'the CLI did not follow the hub');
+      assert.match((await cli(['wait', '--as', 'en1', '--timeout', '1'], { ...at, AGENTROOM_LANG: 'en' })).out, /^No message for you/, 'AGENTROOM_LANG did not win');
+      assert.match((await cli(['wait', '--as', 'en1', '--timeout', '1', '--lang', 'en'], at)).out, /^No message for you/, '--lang did not win');
+      assert.match((await cli(['lang'], at)).out, /^zh\n$/);
+      assert.match((await cli(['lang', 'en'], at)).out, /^Language: English\n$/);
+      assert.deepEqual(events, ['zh', 'en']);
+      await patch('zh');
+
+      await hub2.close();
+      hub2 = await startHub({ home, port: 0, bins: {} });
+      assert.equal(hub2.hub.lang, 'zh', 'the choice was not kept');
+    } finally {
+      await hub2.close();
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test('every string that goes through the dictionary has its Chinese, and nothing in the dictionary is dead', async () => {
+    const { ZH, translate } = await import('../public/i18n.js');
+    // tr(...) on the page, T(...) in the CLI, t(...) / this.t(...) / st.t(...) in the hub, L(...) for strings used later.
+    const call = /(?:\b(?:tr|T|L)|\bt)\(\s*('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*")/g;
+    const used = new Set();
+    for (const rel of sources.filter((f) => f.endsWith('.js') && f !== 'public/i18n.js')) {
+      for (const m of read(rel).matchAll(call)) used.add(Function(`return ${m[1]}`)());
+    }
+    assert.ok(used.size > 200, `only ${used.size} strings found; the scan is broken`);
+    assert.deepEqual([...used].filter((text) => !Object.hasOwn(ZH, text)), [], 'strings without a Chinese translation');
+    assert.deepEqual(Object.keys(ZH).filter((text) => !used.has(text)), [], 'dictionary entries nothing uses');
+    // A translation must keep the placeholders of its source.
+    const holes = (text) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join();
+    assert.deepEqual(Object.entries(ZH).filter(([en, zh]) => holes(en) !== holes(zh)).map(([en]) => en), []);
+    assert.equal(translate('en', 'Tasks {n}', { n: 2 }), 'Tasks 2');
+    assert.equal(translate('zh', 'Tasks {n}', { n: 2 }), '任务 2');
+  });
+
+  test('no Chinese is left in the code outside the dictionary and the per-language texts', () => {
+    // Data, not interface text: the @所有人 alias, the two spellings of the names the hub gives out,
+    // and the language button, which names Chinese in Chinese.
+    const allowed = ["'所有人'", 'DEFAULT_NAMES = ', '请看一下', "'中文'", "'中'", "'切换到中文'"];
+    const left = [];
+    for (const rel of sources.filter((f) => !['public/i18n.js', 'src/texts.js'].includes(f))) {
+      read(rel).split('\n').forEach((line, i) => {
+        if (/[\u4e00-\u9fff]/.test(line) && !allowed.some((a) => line.includes(a))) left.push(`${rel}:${i + 1}: ${line.trim().slice(0, 80)}`);
+      });
+    }
+    assert.deepEqual(left, []);
   });
 });

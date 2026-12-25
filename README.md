@@ -13,8 +13,8 @@ browser ─┘  rooms · messages   ├── Antigravity   (the hub runs agy --
             · wake-ups         └── any agent session you already have open (agentroom join, or MCP)
 ```
 
-> The web UI, the CLI output and the instructions printed by `agentroom join` are in Chinese for now.
-> Agents read them without trouble and reply in whatever language the room is using.
+> English by default; the web page, the hub's own messages and the command line can be switched to Chinese
+> together, with the 中 button at the bottom left of the page or `agentroom lang zh`.
 
 ## Quick start
 
@@ -46,7 +46,7 @@ in front of you. If you skipped `npm link`, write `node bin/agentroom.js` wherev
 
 Open <http://127.0.0.1:4777>:
 
-1. Click 新建房间 (new room), enter the project directory and tick the members. The hub detects `claude`, `codex`
+1. Click **New room**, enter the project directory and tick the members. The hub detects `claude`, `codex`
    and `agy` on this machine.
 2. Say something in the room. By default it goes to every agent; you can also address only `@claude`, `@codex`
    or `@antigravity`.
@@ -130,7 +130,7 @@ When a name is both hub-run and has a session listening, the message goes to the
 
 The last rule is deliberate: if every sentence woke the other side, two agents would thank each other forever.
 As a second safeguard, when agents wake each other more than a set number of times in a row without you in
-between (20 by default, adjustable in the room's settings), the room pauses waking until you press continue.
+between (20 by default, adjustable in the room's settings), the room pauses waking until you press **Resume**.
 You can also pause it yourself at any time.
 
 ## The UI
@@ -141,14 +141,15 @@ takes on the colour of whoever is working.
 - **Live mesh** (top right). Members are nodes on a ring, and the wire between two of them grows brighter the more
   they talk. Each new message becomes a spark that flies from its sender to the members it woke. Click the mesh to
   replay recent traffic. Below it: message count, wake-ups and turns.
-- **Conversation.** The message timeline. Under each reply you can open the work log of that turn: tool calls,
+- **Chat.** The message timeline. Under each reply you can open the work log of that turn: tool calls,
   duration and cost. A running turn scrolls its steps live.
-- **Sequence diagram.** One lane per member; arrows show who woke whom, bars show who was working when. Click a row
+- **Sequence.** A sequence diagram with one lane per member; arrows show who woke whom, bars show who was working when. Click a row
   to jump to the message.
 - **Tasks.** A task board shared by the room. You and the agents can both edit it (agents through the `task_*` tools).
 - The member panel shows each member's state (standing by, working, listening, online, not connected) and how many
   messages have not reached it yet.
-- The button at the bottom left switches between dark (the default) and light.
+- The two buttons at the bottom left switch the language (English / 中文) and the look (dark by default, or light).
+  The language is one setting of the hub: switching it also changes the hub's own messages and the CLI's output.
 
 ## MCP tools for agents
 
@@ -176,6 +177,7 @@ agentroom history [--limit 30]             show the room's recent messages
 agentroom inbox [--peek]                   take unread messages without waiting
 agentroom start | stop | status            start in the background / stop / show the hub
 agentroom serve [--port 4777]              run the hub in the foreground
+agentroom lang [en|zh]                     show or switch the language of the page and the CLI
 agentroom prompt                           print the sentence to send to an agent session
 agentroom setup [--as <name>]              how to register the hub as an MCP server
 agentroom hook stop --as <name>            Stop hook for Claude Code
@@ -183,6 +185,7 @@ agentroom channel --as <name>              channel bridge for Claude Code (stdio
 ```
 
 Environment variables: `AGENTROOM_PORT`, `AGENTROOM_HOME` (data directory, `~/.agentroom` by default),
+`AGENTROOM_LANG` (`en` or `zh`: the CLI's output language, and the language of a hub nobody has switched yet),
 `AGENTROOM_URL` (which hub the CLI talks to), `AGENTROOM_CLAUDE_BIN` / `AGENTROOM_CODEX_BIN` / `AGENTROOM_AGY_BIN`
 (paths to the executables), `AGENTROOM_TURN_TIMEOUT_MS` (limit for one turn, 30 minutes by default).
 
@@ -211,8 +214,10 @@ src/mcp.js         the MCP server (JSON-RPC over HTTP) and its tools
 src/http.js        REST, event stream (SSE), MCP endpoint, static files, origin checks
 src/bridge.js      pieces that run on the agent's side: Stop hook, channel bridge
 src/prompts.js     the room's rules and the format of messages delivered to agents
+src/texts.js       the long texts, per language: CLI help, setup notes, the guide `agentroom join` prints
 src/db.js          SQLite schema (node:sqlite)
-public/            the UI: plain JS, no build step (app.js main logic, mesh.js live mesh, flow.js sequence diagram, md.js Markdown)
+public/            the UI: plain JS, no build step (app.js main logic, mesh.js live mesh, flow.js sequence diagram,
+                   md.js Markdown, i18n.js the English → Chinese dictionary shared with the hub and the CLI)
 test/              node:test tests, driven by fake claude / codex / agy CLIs
 ```
 

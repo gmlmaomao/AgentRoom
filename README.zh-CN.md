@@ -12,6 +12,9 @@
                              └── 任何已打开的 agent 会话（agentroom join，或 MCP）
 ```
 
+> 界面、Hub 自己发出的提示和命令行输出默认是英文，可以一起切换成中文：点网页左下角的「中」按钮，
+> 或执行 `agentroom lang zh`。下文按中文界面描述。
+
 ## 快速开始
 
 需要 Node.js 22.13 以上，没有任何第三方依赖，也没有构建步骤。Claude Code（`claude`）、Codex（`codex`）、
@@ -123,7 +126,8 @@ URL 里的 `agent=<名称>` 就是它在房间里的名字；服务名请保持 
 - **时序图**：每个成员一条泳道，箭头表示谁唤醒了谁，色条表示谁在哪段时间里工作。点一行跳回对应消息。
 - **任务**：房间共用的任务板，你和 agent 都能增改（agent 通过 `task_*` 工具）。
 - 右侧成员栏显示每个成员的状态：待命 / 工作中 / 监听中 / 在线 / 未接入，以及还没送达它的消息数。
-- 左下角的按钮在深色和浅色外观之间切换（默认深色）。
+- 左下角的两个按钮分别切换语言（English / 中文）和外观（默认深色，可切浅色）。
+  语言是 Hub 上的一个全局设置：切换后 Hub 自己发出的提示和命令行输出也跟着变。
 
 ## agent 可用的 MCP 工具
 
@@ -150,6 +154,7 @@ agentroom history [--limit 30]            查看房间最近的消息
 agentroom inbox [--peek]                  不等待，直接取走未读消息
 agentroom start | stop | status           在后台启动 / 停止 / 查看 Hub
 agentroom serve [--port 4777]             在前台运行 Hub
+agentroom lang [en|zh]                    查看或切换网页和命令行使用的语言
 agentroom prompt                          打印那句发给 agent 会话的话
 agentroom setup [--as <名称>]              把 Hub 配成 MCP 服务的做法
 agentroom hook stop --as <名称>            Claude Code Stop hook
@@ -157,6 +162,7 @@ agentroom channel --as <名称>              Claude Code channel 桥接（stdio 
 ```
 
 环境变量：`AGENTROOM_PORT`、`AGENTROOM_HOME`（数据目录，默认 `~/.agentroom`）、`AGENTROOM_URL`（命令行连哪个 Hub）、
+`AGENTROOM_LANG`（`en` 或 `zh`：命令行输出的语言，也是还没人切换过的 Hub 的默认语言）、
 `AGENTROOM_CLAUDE_BIN` / `AGENTROOM_CODEX_BIN` / `AGENTROOM_AGY_BIN`（可执行文件路径）、`AGENTROOM_TURN_TIMEOUT_MS`（单回合上限，默认 30 分钟）。
 
 Hub 启动 agent 时会把自己的环境变量（包括代理设置）传给它们，所以请在平时能正常使用这些 agent 的终端里启动 Hub；
@@ -181,8 +187,10 @@ src/mcp.js         MCP 服务（JSON-RPC over HTTP）和工具实现
 src/http.js        REST、事件流（SSE）、MCP 端点、静态文件、来源校验
 src/bridge.js      运行在 agent 会话侧的部件：Stop hook、channel 桥接
 src/prompts.js     房间规则和投递给 agent 的消息格式
+src/texts.js       按语言整段保存的长文本：命令行帮助、接入说明、`agentroom join` 打印的用法
 src/db.js          SQLite（node:sqlite）表结构
-public/            界面：原生 JS，无构建步骤（app.js 主逻辑，mesh.js 实时链路，flow.js 时序图，md.js Markdown）
+public/            界面：原生 JS，无构建步骤（app.js 主逻辑，mesh.js 实时链路，flow.js 时序图，md.js Markdown，
+                   i18n.js 英文 → 中文词典，Hub 和命令行也用它）
 test/              node:test 测试，用假的 claude / codex / agy 命令行驱动
 ```
 

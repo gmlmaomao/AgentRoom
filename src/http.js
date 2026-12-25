@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { VERSION, cliCommand } from './config.js';
 import { HubError } from './hub.js';
 import { batchText, handleMcp } from './mcp.js';
-import { joinLine } from './prompts.js';
+import { joinLine } from './texts.js';
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const CLI_BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'agentroom.js');
@@ -28,20 +28,20 @@ function send(res, status, body, headers = {}) {
   res.end(data);
 }
 
-function readJson(req) {
+function readJson(req, t) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
     req.on('data', (c) => {
       size += c.length;
       if (size > MAX_BODY) {
-        reject(new HubError(413, '请求体过大'));
+        reject(new HubError(413, t('The request body is too large')));
         req.destroy();
       } else chunks.push(c);
     });
     req.on('end', () => {
       if (!chunks.length) return resolve({});
-      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { reject(new HubError(400, '请求体不是合法的 JSON')); }
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { reject(new HubError(400, t('The request body is not valid JSON'))); }
     });
     req.on('error', reject);
   });
@@ -89,7 +89,9 @@ export function createServer(hub, config) {
   // ------------------------------------------------------------------ state
   route('GET', /^\/api\/state$/, () => ({ version: VERSION, ...hub.state() }));
   // How `agentroom start / stop / status` recognise a running hub.
-  route('GET', /^\/api\/health$/, () => ({ agentroom: true, version: VERSION, pid: process.pid, home: hub.config.home }));
+  route('GET', /^\/api\/health$/, () => ({ agentroom: true, version: VERSION, pid: process.pid, home: hub.config.home, lang: hub.lang }));
+  // The one setting so far: the language of the page, the hub's messages and the CLI.
+  route('PATCH', /^\/api\/settings$/, ({ body }) => hub.setLang(body.lang));
 
   route('GET', /^\/api\/events$/, ({ res }) => {
     const push = sse(res);
@@ -106,12 +108,12 @@ export function createServer(hub, config) {
   route('DELETE', /^\/api\/rooms\/([^/]+)$/, ({ m }) => { hub.deleteRoom(m[1]); return { ok: true }; });
 
   route('GET', /^\/api\/rooms\/([^/]+)\/messages$/, ({ m, query }) => {
-    if (!hub.getRoom(m[1])) throw new HubError(404, '没有这个房间');
+    if (!hub.getRoom(m[1])) throw new HubError(404, hub.t('No such room'));
     return { messages: hub.history(m[1], { limit: query.get('limit') || 100, before: query.get('before') }) };
   });
   route('POST', /^\/api\/rooms\/([^/]+)\/messages$/, ({ m, body }) => {
     const sender = body.sender || hub.humanName();
-    if (!sender) throw new HubError(400, '没有可用的发送者');
+    if (!sender) throw new HubError(400, hub.t('There is no sender to post as'));
     return hub.postMessage({ roomId: m[1], sender, text: body.text, to: body.to });
   });
 
@@ -139,11 +141,11 @@ export function createServer(hub, config) {
 
   // ----------------------------------------------------------------- agents
   route('POST', /^\/api\/agents$/, ({ body }) => {
-    if (hub.getAgent(String(body.name || '').toLowerCase())) throw new HubError(409, '这个名称已被占用');
+    if (hub.getAgent(String(body.name || '').toLowerCase())) throw new HubError(409, hub.t('That name is taken'));
     return hub.saveAgent(body);
   });
   route('PATCH', /^\/api\/agents\/([^/]+)$/, ({ m, body }) => {
-    if (!hub.getAgent(m[1])) throw new HubError(404, '没有这个成员');
+    if (!hub.getAgent(m[1])) throw new HubError(404, hub.t('No such member'));
     return hub.saveAgent({ ...body, name: m[1] });
   });
   route('DELETE', /^\/api\/agents\/([^/]+)$/, ({ m }) => { hub.deleteAgent(m[1]); return { ok: true }; });
@@ -153,7 +155,7 @@ export function createServer(hub, config) {
   route('GET', /^\/api\/inbox$/, ({ query }) => {
     const name = query.get('agent');
     const agent = name && hub.getAgent(name.toLowerCase());
-    if (!agent) throw new HubError(404, `没有这个成员：${name}`);
+    if (!agent) throw new HubError(404, hub.t('No such member: {name}', { name }));
     hub.touchAgent(agent.name);
     const ref = query.get('room');
     const rooms = ref ? [hub.findRoom(ref)].filter(Boolean) : hub.roomsOf(agent.name);
@@ -172,12 +174,12 @@ export function createServer(hub, config) {
   route('POST', /^\/api\/attach$/, ({ body }) => hub.attach(body));
   route('GET', /^\/api\/whoami$/, ({ query }) => {
     const agent = hub.whoami({ kind: query.get('kind'), session: query.get('session') });
-    if (!agent) throw new HubError(404, '这个会话还没有加入房间。先执行：agentroom join');
+    if (!agent) throw new HubError(404, hub.t('This session has not joined a room yet. Run: agentroom join'));
     return { agent };
   });
   // The one line a person sends to an open session to make it join.
   route('GET', /^\/api\/prompt$/, ({ query }) => ({
-    text: joinLine({ cmd: cliCommand(CLI_BIN), as: (query.get('agent') || '').toLowerCase(), room: query.get('room') || '' }),
+    text: joinLine(hub.lang, { cmd: cliCommand(CLI_BIN), as: (query.get('agent') || '').toLowerCase(), room: query.get('room') || '' }),
   }));
 
   // Long-poll behind `agentroom wait`: holds until a message is addressed to
@@ -185,16 +187,16 @@ export function createServer(hub, config) {
   route('GET', /^\/api\/wait$/, async ({ query, res }) => {
     const name = String(query.get('agent') || '').toLowerCase();
     const agent = hub.getAgent(name);
-    if (!agent) throw new HubError(404, `没有这个成员：${name}。先执行 agentroom join`);
-    if (agent.driver === 'human') throw new HubError(403, '这是人类成员的名称');
+    if (!agent) throw new HubError(404, hub.t('No such member: {name}. Run agentroom join first.', { name }));
+    if (agent.driver === 'human') throw new HubError(403, hub.t('That is the name of the human member'));
     let roomId = null;
     if (query.get('room')) {
       const room = hub.findRoom(query.get('room'));
-      if (!room) throw new HubError(404, `没有这个房间：${query.get('room')}`);
+      if (!room) throw new HubError(404, hub.t('No such room: {name}', { name: query.get('room') }));
       if (!hub.member(room.id, agent.name)) hub.addMember(room.id, agent.name);
       roomId = room.id;
     } else if (!hub.roomsOf(agent.name).length) {
-      throw new HubError(400, `@${agent.name} 还不在任何房间里。先执行 agentroom join --room <房间名>`);
+      throw new HubError(400, hub.t('@{name} is not in any room yet. Run: agentroom join', { name: agent.name }));
     }
     hub.touchAgent(agent.name);
     const secs = Math.max(1, Math.min(55, Number(query.get('timeout')) || 50));
@@ -205,8 +207,8 @@ export function createServer(hub, config) {
   // Push stream for the channel bridge of one agent.
   route('GET', /^\/api\/channel$/, ({ res, query }) => {
     const name = String(query.get('agent') || '').toLowerCase();
-    if (!name) throw new HubError(400, '缺少 agent 参数');
-    if (hub.getAgent(name)?.driver === 'human') throw new HubError(403, '这是人类成员的名称');
+    if (!name) throw new HubError(400, hub.t('The agent parameter is missing'));
+    if (hub.getAgent(name)?.driver === 'human') throw new HubError(403, hub.t('That is the name of the human member'));
     const push = sse(res);
     const detach = hub.attachChannel(name, (batch) => push({
       type: 'batch', roomId: batch.room.id, roomName: batch.room.name,
@@ -274,7 +276,7 @@ export function createServer(hub, config) {
     const url = new URL(req.url, 'http://local');
     const { pathname } = url;
     try {
-      if (!trusted(req)) return send(res, 403, { error: '只接受来自本机的请求' });
+      if (!trusted(req)) return send(res, 403, { error: hub.t('Only requests from this machine are accepted') });
       const isApi = pathname.startsWith('/api/') || pathname === '/mcp' || pathname === '/mcp/';
       if (!isApi) {
         if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'method not allowed' });
@@ -288,7 +290,7 @@ export function createServer(hub, config) {
         if (r.method !== req.method) continue;
         const m = r.pattern.exec(pathname);
         if (!m) continue;
-        const body = req.method === 'GET' || req.method === 'DELETE' ? {} : await readJson(req);
+        const body = req.method === 'GET' || req.method === 'DELETE' ? {} : await readJson(req, (text) => hub.t(text));
         const out = await r.handler({ req, res, m: m.map((s) => (s === undefined ? s : decodeURIComponent(s))), query: url.searchParams, body });
         if (out !== undefined && !res.headersSent) send(res, 200, out);
         return undefined;
