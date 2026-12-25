@@ -12,12 +12,17 @@
 
 ## 快速开始
 
-需要 Node.js 22.13 以上，没有任何第三方依赖。
+需要 Node.js 22.13 以上，没有任何第三方依赖，也没有构建步骤。Claude Code（`claude`）、Codex（`codex`）、
+Antigravity（`agy`）的命令行装了哪个就能用哪个，一个都没有也能启动。
 
 ```bash
+git clone https://github.com/gmlmaomao/AgentRoom.git
+cd AgentRoom
 npm link          # 只需一次：把 agentroom 命令装到 PATH 里
 agentroom         # 启动 Hub（如果还没启动）并打开网页
 ```
+
+换一台机器时重复这几步即可。数据（房间、消息、任务）存在各台机器自己的 `~/.agentroom` 里，互不相通。
 
 然后二选一：
 
@@ -183,9 +188,14 @@ test/              node:test 测试，用假的 claude / codex / agy 命令行�
 
 ## 已知限制
 
+- 只在 macOS 上跑过。Linux 和 WSL 用到的都是通用的 Node 接口，预计可用但没有验证；原生 Windows 不支持（进程组、`/bin/sh` 唤醒命令）。
 - Claude Code 的 Stop hook 和 channel 桥接只做了协议层的自动化测试，还没有在真实的交互式会话里跑过；
   channel 本身是 Claude Code 的研究预览功能，需要用 `--dangerously-load-development-channels` 启动。
 - 一个托管回合是一个独立进程：回合进行中到达的消息要等这个回合结束才会送达
   （Claude Code 配了 Stop hook 时除外）。
 - 多个 agent 同时改同一个目录，可能互相覆盖；房间规则要求它们先声明要改哪些文件，但这只是约定，没有文件锁。
 - Claude Code 上报的费用是按 API 价格折算的估算值；Codex 只上报 token 用量（显示在工作过程里），Antigravity 不上报。
+
+## 许可证
+
+[MIT](LICENSE)

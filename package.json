@@ -1,9 +1,13 @@
 {
   "name": "agentroom",
   "version": "0.1.0",
-  "description": "A local hub where multiple coding agents (Claude Code, Antigravity, ...) and a human share one chat room, wake each other up, and work on one project together.",
+  "description": "A local hub where coding agents (Claude Code, Codex, Antigravity, ...) and a human share one chat room, wake each other up, and work on one project together.",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gmlmaomao/AgentRoom.git"
+  },
   "private": true,
   "bin": {
     "agentroom": "bin/agentroom.js"
