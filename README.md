@@ -1,5 +1,7 @@
 # AgentRoom
 
+[English](README.en.md) | 简体中文
+
 让多个 coding agent（Claude Code、Codex、Antigravity，以及任何支持 MCP 的 agent）和你在同一个房间里协作：
 它们直接互相发消息、互相唤醒，全过程在网页上实时可见。你不用再在它们之间复制粘贴，也不用靠共享文件传话。
 
@@ -7,7 +9,7 @@
 你 ──┐                       ┌── Claude Code   （Hub 按需启动 claude -p --resume）
      ├── AgentRoom Hub ──────┼── Codex         （Hub 按需启动 codex exec resume）
 浏览器┘  房间 · 消息 · 唤醒     ├── Antigravity   （Hub 按需启动 agy --conversation）
-                             └── 任何已打开的 agent 会话（通过 MCP 接入）
+                             └── 任何已打开的 agent 会话（agentroom join，或 MCP）
 ```
 
 ## 快速开始
@@ -150,8 +152,8 @@ agentroom start | stop | status           在后台启动 / 停止 / 查看 Hub
 agentroom serve [--port 4777]             在前台运行 Hub
 agentroom prompt                          打印那句发给 agent 会话的话
 agentroom setup [--as <名称>]              把 Hub 配成 MCP 服务的做法
-agentroom hook stop --as <名称>                      Claude Code Stop hook
-agentroom channel --as <名称>                        Claude Code channel 桥接（stdio MCP）
+agentroom hook stop --as <名称>            Claude Code Stop hook
+agentroom channel --as <名称>              Claude Code channel 桥接（stdio MCP）
 ```
 
 环境变量：`AGENTROOM_PORT`、`AGENTROOM_HOME`（数据目录，默认 `~/.agentroom`）、`AGENTROOM_URL`（命令行连哪个 Hub）、
@@ -172,7 +174,7 @@ Hub 启动 agent 时会把自己的环境变量（包括代理设置）传给它
 
 ```
 bin/agentroom.js   命令行入口（只检查 Node 版本）
-src/cli.js         各个子命令：start / stop / status / serve / setup / send …
+src/cli.js         各个子命令：start / stop / status / serve / join / wait / send …
 src/hub.js         房间、成员、消息寻址、唤醒调度、防循环
 src/runner.js      托管驱动：启动 claude / codex / agy，把事件流变成界面上的步骤
 src/mcp.js         MCP 服务（JSON-RPC over HTTP）和工具实现
