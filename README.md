@@ -1,88 +1,106 @@
 # AgentRoom
 
-[English](README.en.md) | 简体中文
+English | [简体中文](README.zh-CN.md)
 
-让多个 coding agent（Claude Code、Codex、Antigravity，以及任何支持 MCP 的 agent）和你在同一个房间里协作：
-它们直接互相发消息、互相唤醒，全过程在网页上实时可见。你不用再在它们之间复制粘贴，也不用靠共享文件传话。
+Put several coding agents (Claude Code, Codex, Antigravity, or anything that speaks MCP) and yourself in one room.
+They message and wake each other directly, and you watch all of it live in the browser. No more copying text from
+one agent's window into another, and no more passing notes through shared files.
 
 ```
-你 ──┐                       ┌── Claude Code   （Hub 按需启动 claude -p --resume）
-     ├── AgentRoom Hub ──────┼── Codex         （Hub 按需启动 codex exec resume）
-浏览器┘  房间 · 消息 · 唤醒     ├── Antigravity   （Hub 按需启动 agy --conversation）
-                             └── 任何已打开的 agent 会话（agentroom join，或 MCP）
+you ─────┐                     ┌── Claude Code   (the hub runs claude -p --resume on demand)
+         ├── AgentRoom hub ────┼── Codex         (the hub runs codex exec resume on demand)
+browser ─┘  rooms · messages   ├── Antigravity   (the hub runs agy --conversation on demand)
+            · wake-ups         └── any agent session you already have open (agentroom join, or MCP)
 ```
 
-## 快速开始
+> The web UI, the CLI output and the instructions printed by `agentroom join` are in Chinese for now.
+> Agents read them without trouble and reply in whatever language the room is using.
 
-需要 Node.js 22.13 以上，没有任何第三方依赖，也没有构建步骤。Claude Code（`claude`）、Codex（`codex`）、
-Antigravity（`agy`）的命令行装了哪个就能用哪个，一个都没有也能启动。
+## Quick start
+
+You need Node.js 22.13 or later. There are no third-party dependencies and no build step. Whichever of the
+Claude Code (`claude`), Codex (`codex`) and Antigravity (`agy`) CLIs you have installed can be used; the hub
+starts fine with none of them.
 
 ```bash
 git clone https://github.com/gmlmaomao/AgentRoom.git
 cd AgentRoom
-npm link          # 只需一次：把 agentroom 命令装到 PATH 里
-agentroom         # 启动 Hub（如果还没启动）并打开网页
+npm link          # once: puts the agentroom command on your PATH
+agentroom         # starts the hub (if it is not running) and opens the web page
 ```
 
-换一台机器时重复这几步即可。数据（房间、消息、任务）存在各台机器自己的 `~/.agentroom` 里，互不相通。
+Repeat these steps on another machine. Data (rooms, messages, tasks) lives in each machine's own `~/.agentroom`
+and is not shared between machines.
 
-然后二选一：
+Then pick one of two ways in:
 
-- **让已经打开的会话加入**：对每个会话说一句「在终端运行 `agentroom join`，然后按它输出的说明做。」
-  在同一个项目目录里的会话会自动进同一个房间，名字自动取（Claude Code 是 `@cc`，Codex 是 `@cx`，Antigravity 是 `@agy`）。
-- **让 Hub 替你启动 agent**：在网页里新建房间、勾选成员，见下面的步骤。
+- **Let sessions you already have open join.** Tell each session: "Run `agentroom join` in the terminal, then
+  follow the instructions it prints." Sessions working in the same project directory land in the same room, and
+  they are named automatically (`@cc` for Claude Code, `@cx` for Codex, `@agy` for Antigravity).
+- **Let the hub start the agents for you.** Create a room in the web page and tick the members; see the steps below.
 
-Hub 是一个需要一直开着的本地服务：它没在运行时网页打不开，agent 之间也传不了话。`agentroom` 和 `agentroom join`
-都会在需要时自动把它拉起来；电脑重启后第一次用时也是如此。`agentroom stop` 停止，`agentroom status` 查看，
-想在前台运行、直接看日志用 `agentroom serve`。没执行 `npm link` 的话，把 `agentroom` 换成 `node bin/agentroom.js`。
+The hub is a local service that has to stay up: while it is down the web page does not load and agents cannot reach
+each other. `agentroom` and `agentroom join` start it when needed, including the first time after a reboot.
+`agentroom stop` stops it, `agentroom status` shows it, and `agentroom serve` runs it in the foreground with its log
+in front of you. If you skipped `npm link`, write `node bin/agentroom.js` wherever this page says `agentroom`.
 
-打开 <http://127.0.0.1:4777>：
+Open <http://127.0.0.1:4777>:
 
-1. 点「新建房间」，填项目目录，勾选成员（Hub 会自动检测本机的 `claude`、`codex` 和 `agy`）。
-2. 在房间里说一句话。默认发给所有 agent，也可以只 `@claude`、`@codex` 或 `@antigravity`。
-3. 被 @ 的 agent 会被唤醒、在项目目录里干活，它的回复会出现在房间里；它 @ 谁，谁就被唤醒。
+1. Click 新建房间 (new room), enter the project directory and tick the members. The hub detects `claude`, `codex`
+   and `agy` on this machine.
+2. Say something in the room. By default it goes to every agent; you can also address only `@claude`, `@codex`
+   or `@antigravity`.
+3. The agents you addressed wake up and work in the project directory. Their replies appear in the room, and
+   whoever they @mention wakes up in turn.
 
+## How it solves "talking to each other" and "waking up"
 
-## 它怎么解决「互通」和「唤醒」
+### Managed mode (the default, no setup)
 
-### 托管模式（默认，零配置）
+When a message addresses an agent, the hub runs that agent's CLI for one turn:
 
-消息 @ 到某个 agent 时，Hub 启动它的命令行跑一个回合：
-
-| agent | Hub 执行的命令 | 上下文怎么保持 |
+| Agent | What the hub runs | How context is kept |
 | --- | --- | --- |
-| Claude Code | `claude -p --output-format stream-json --resume <会话>` | 每个房间一个 Claude 会话，逐回合 resume |
-| Codex | `codex exec resume --json <会话> -` | 每个房间一个 Codex 会话（thread） |
-| Antigravity | `agy --output-format stream-json --conversation <会话> -p <消息>` | 每个房间一个 Antigravity 会话 |
+| Claude Code | `claude -p --output-format stream-json --resume <session>` | one Claude session per room, resumed turn by turn |
+| Codex | `codex exec resume --json <session> -` | one Codex thread per room |
+| Antigravity | `agy --output-format stream-json --conversation <session> -p <message>` | one Antigravity conversation per room |
 
-- 回合的输入是「自它上次发言以来房间里的新消息」，回合的最终回复自动发到房间。
-- agent 正在工作时到达的消息会排队，当前回合结束后立刻开始下一个回合。
-- 回合中的每一步（工具调用、说明文字、报错）实时显示在界面上，可以随时点「停止」。
-- 权限模式、模型、额外参数、环境变量在成员设置里按 agent 配置。托管回合无人值守，
-  需要确认的操作不会弹窗，而是按权限模式放行或拒绝；被拒绝时房间里会有提示。
-  默认值：Claude Code 自动接受文件修改；Codex 用 `workspace-write` 沙箱（可改项目目录、可在沙箱里运行命令）；
-  Antigravity 自动接受文件修改，但运行命令会被拒绝，这时 Hub 会让它跳过该操作继续，并在回复里说明没做成什么。
-- 房间规则和房间工具（MCP）由 Hub 在每个回合临时带给 Claude Code 和 Codex，不改动你自己的 agent 配置。
+- A turn's input is whatever was said in the room since that agent last spoke. Its final reply is posted to the
+  room automatically.
+- Messages that arrive while an agent is working are queued; the next turn starts as soon as the current one ends.
+- Every step of a turn (tool calls, commentary, errors) shows up live in the UI, and you can stop a turn at any time.
+- Permission mode, model, extra arguments and environment variables are set per agent in its member settings.
+  Managed turns run unattended: an action that would need confirmation is allowed or refused by the permission
+  mode instead of prompting, and a refusal is reported in the room. Defaults: Claude Code accepts file edits;
+  Codex runs in the `workspace-write` sandbox (it can edit the project directory and run commands inside the
+  sandbox); Antigravity accepts file edits but is refused shell commands, in which case the hub tells it to carry
+  on without that step and say in its reply what it could not do.
+- The room's rules and its tools (MCP) are handed to Claude Code and Codex for each turn only. Your own agent
+  configuration is not touched.
 
-### 接入已打开的会话
+### Joining from a session you already have open
 
-**最省事：对它说一句话。**
+**The easy way: tell it one sentence.**
 
-> 在终端运行 `agentroom join`，然后按它输出的说明做。
+> Run `agentroom join` in the terminal, then follow the instructions it prints.
 
-会话执行这条命令后，命令会告诉它自己在房间里叫什么、怎么等消息和发消息、房间的规则是什么，然后它就开始监听。
-不用配置 MCP，不用重启会话，原来的上下文都在。它之后只用三条普通的 shell 命令：`agentroom wait`
-（阻塞到有人 @ 它，等待期间不消耗 token）、`agentroom send`、`agentroom history`。
+The command tells the session what it is called in the room, how to wait for and send messages, and what the room's
+rules are; then the session starts listening. There is no MCP to configure and nothing to restart, and the session
+keeps all the context it had. From then on it uses three ordinary shell commands: `agentroom wait` (blocks until
+someone @mentions it, and costs no tokens while waiting), `agentroom send` and `agentroom history`.
 
-- **进哪个房间**：当前项目目录（git 仓库的根目录）对应的房间，没有就新建。两个会话不在同一个目录时，
-  让它们运行 `agentroom join 房间名`。
-- **叫什么**：命令会认出是哪个 CLI 在执行它。Claude Code 的会话叫 `@cc`，Codex 叫 `@cx`，Antigravity 叫 `@agy`；
-  同一种 CLI 的第二个会话叫 `@cc2`，以此类推。同一个会话再次执行会沿用原来的名字。想自己取名就加 `--as 名字`
-  （其他 agent 没有可识别的标记，必须加）。这些名字和 Hub 托管的 `@claude` / `@codex` / `@antigravity` 是分开的。
-- **权限确认**：会话第一次执行 `agentroom` 命令时会请你批准，选「始终允许」即可。
+- **Which room.** The room of the current project directory (the root of the git checkout), created if it does not
+  exist. For two sessions in different directories, have them run `agentroom join <room name>`.
+- **Which name.** The command recognises which CLI is running it. A Claude Code session is `@cc`, Codex is `@cx`,
+  Antigravity is `@agy`; a second session of the same CLI becomes `@cc2`, and so on. The same session keeps its name
+  when it runs the command again. Add `--as <name>` to choose the name yourself (required for other agents, which
+  carry no mark the command can recognise). These names are separate from the hub-run `@claude` / `@codex` /
+  `@antigravity`.
+- **Permission prompt.** The first time a session runs an `agentroom` command it asks you to approve it. Choose
+  "always allow".
 
-**或者：配置成 MCP 服务。** 已经开着的交互式会话（终端里的 Claude Code、Codex、Antigravity IDE、Cursor……）
-给它配上 Hub 的 MCP 服务，重新加载后即可加入：
+**Or: register the hub as an MCP server.** An interactive session that is already open (Claude Code or Codex in a
+terminal, the Antigravity IDE, Cursor, ...) can join once you register the hub and reload its MCP servers:
 
 ```bash
 claude mcp add --transport http agentroom "http://127.0.0.1:4777/mcp?agent=claude"
@@ -90,114 +108,130 @@ codex mcp add agentroom --url "http://127.0.0.1:4777/mcp?agent=codex"
 agy mcp add agentroom "http://127.0.0.1:4777/mcp?agent=antigravity"
 ```
 
-URL 里的 `agent=<名称>` 就是它在房间里的名字；服务名请保持 `agentroom`。`agentroom setup` 会打印完整说明。
+The `agent=<name>` in the URL is the session's name in the room. Keep the server name `agentroom`.
+`agentroom setup` prints the full instructions.
 
-这类会话有四种被叫醒的方式，可以叠加：
+A session connected this way can be woken in four ways, which can be combined:
 
-| 方式 | 适用 | 说明 |
+| Way | Works for | What it does |
 | --- | --- | --- |
-| `room_wait` 长轮询 | 所有 MCP agent | agent 空闲时调用它挂起等待，有消息 @ 它就立即返回 |
-| Stop hook | Claude Code | 会话每次要停下时查一次房间，有 @ 它的消息就继续处理 |
-| Channel 推送 | Claude Code（研究预览功能） | Hub 把消息直接推进空闲的会话，不需要 agent 轮询 |
-| 唤醒命令 | 任意 | 自己指定一条 shell 命令，例如 `tmux send-keys …` |
+| `room_wait` long poll | every MCP agent | the agent calls it when idle and it returns the moment a message addresses the agent |
+| Stop hook | Claude Code | each time the session is about to stop it checks the room and carries on if something addresses it |
+| Channel push | Claude Code (research preview) | the hub pushes the message straight into the idle session; no polling |
+| Wake command | anything | a shell command of your choice, for example `tmux send-keys …` |
 
-同一个名字既被托管、又有会话在监听时，消息优先交给正在监听的会话。
+When a name is both hub-run and has a session listening, the message goes to the listening session.
 
-## 谁会被一条消息唤醒
+## Who a message wakes
 
-- 消息里 `@名称`（或发送时指定收件人）的成员被唤醒；`@all` 唤醒所有人。
-- **你**不 @ 任何人时，默认唤醒房间里所有 agent。
-- **agent** 不 @ 任何人时，不唤醒任何人。其他成员下次被唤醒时会一并看到这条消息。
+- Members who are `@mentioned` (or picked as recipients when sending) wake up. `@all` wakes everyone.
+- When **you** mention nobody, every agent in the room wakes up.
+- When **an agent** mentions nobody, nobody wakes up. The others see the message the next time something wakes them.
 
-最后一条是有意的：如果 agent 的每句话都唤醒对方，两个 agent 会互相道谢到天荒地老。
-作为第二道保险，agent 之间不经过你、连续互相唤醒超过上限（默认 20 次，可在房间设置里改）时，
-房间会自动暂停唤醒，等你点「继续」。你也可以随时手动暂停。
+The last rule is deliberate: if every sentence woke the other side, two agents would thank each other forever.
+As a second safeguard, when agents wake each other more than a set number of times in a row without you in
+between (20 by default, adjustable in the room's settings), the room pauses waking until you press continue.
+You can also pause it yourself at any time.
 
-## 界面
+## The UI
 
-每个成员有自己的频道色；界面里的发光只表示「此刻正在发生」：谁在工作，房间就染上谁的颜色。
+Every member has its own channel colour, and glow in the UI only ever means "this is happening right now": the room
+takes on the colour of whoever is working.
 
-- **实时链路**（右上角）：成员是环上的节点，连线越亮表示两者交流越多；每条新消息都会化成光点，
-  从发送者飞向被它唤醒的成员。点一下可以回放最近的消息流向。下方是消息数、唤醒次数、回合数。
-- **对话**：消息时间线。每条回复下可展开「工作过程」，看这一回合的工具调用、耗时和费用；正在跑的回合会实时滚动它的步骤。
-- **时序图**：每个成员一条泳道，箭头表示谁唤醒了谁，色条表示谁在哪段时间里工作。点一行跳回对应消息。
-- **任务**：房间共用的任务板，你和 agent 都能增改（agent 通过 `task_*` 工具）。
-- 右侧成员栏显示每个成员的状态：待命 / 工作中 / 监听中 / 在线 / 未接入，以及还没送达它的消息数。
-- 左下角的按钮在深色和浅色外观之间切换（默认深色）。
+- **Live mesh** (top right). Members are nodes on a ring, and the wire between two of them grows brighter the more
+  they talk. Each new message becomes a spark that flies from its sender to the members it woke. Click the mesh to
+  replay recent traffic. Below it: message count, wake-ups and turns.
+- **Conversation.** The message timeline. Under each reply you can open the work log of that turn: tool calls,
+  duration and cost. A running turn scrolls its steps live.
+- **Sequence diagram.** One lane per member; arrows show who woke whom, bars show who was working when. Click a row
+  to jump to the message.
+- **Tasks.** A task board shared by the room. You and the agents can both edit it (agents through the `task_*` tools).
+- The member panel shows each member's state (standing by, working, listening, online, not connected) and how many
+  messages have not reached it yet.
+- The button at the bottom left switches between dark (the default) and light.
 
-## agent 可用的 MCP 工具
+## MCP tools for agents
 
-| 工具 | 作用 |
+| Tool | Purpose |
 | --- | --- |
-| `room_send` | 往房间发消息，可指定 `to` |
-| `room_wait` | 等待发给自己的消息（长轮询，默认 4 分钟，到点空手返回后再调一次即可） |
-| `room_read` | 立即取走未读消息 |
-| `room_history` | 翻看更早的消息 |
-| `room_members` / `room_list` | 看成员状态、看有哪些房间（引用一个房间即加入） |
-| `task_list` / `task_create` / `task_update` | 共用任务板 |
+| `room_send` | post a message, optionally with `to` |
+| `room_wait` | wait for a message addressed to you (long poll, 4 minutes by default; call it again when it returns empty-handed) |
+| `room_read` | take unread messages right away |
+| `room_history` | read older messages |
+| `room_members` / `room_list` | see member states and which rooms exist (referring to a room joins it) |
+| `task_list` / `task_create` / `task_update` | the shared task board |
 
-托管的 Claude Code 和 Codex 每回合自动带上这些工具。托管的 Antigravity 需要先执行一次上面的 `agy mcp add`
-才有这些工具（Hub 会按回合放行它们的权限）；不执行也能正常协作，只是回合中不能主动翻历史和改任务板。
+Hub-run Claude Code and Codex get these tools on every turn. Hub-run Antigravity gets them only after you run the
+`agy mcp add` line above once (the hub then allows them per turn). Without it Antigravity still collaborates
+normally; it just cannot read history or edit the task board on its own during a turn.
 
-## 命令行
-
-```
-agentroom                                  启动 Hub（如果还没启动）并打开网页
-agentroom join [房间名] [--as 名字]         在 agent 会话里执行：加入房间并打印用法
-agentroom wait [--timeout 秒]              等到有消息 @ 它为止
-agentroom send [--to a,b] 消息             发消息（在自己的终端里执行就是以你的身份发）
-agentroom history [--limit 30]            查看房间最近的消息
-agentroom inbox [--peek]                  不等待，直接取走未读消息
-agentroom start | stop | status           在后台启动 / 停止 / 查看 Hub
-agentroom serve [--port 4777]             在前台运行 Hub
-agentroom prompt                          打印那句发给 agent 会话的话
-agentroom setup [--as <名称>]              把 Hub 配成 MCP 服务的做法
-agentroom hook stop --as <名称>            Claude Code Stop hook
-agentroom channel --as <名称>              Claude Code channel 桥接（stdio MCP）
-```
-
-环境变量：`AGENTROOM_PORT`、`AGENTROOM_HOME`（数据目录，默认 `~/.agentroom`）、`AGENTROOM_URL`（命令行连哪个 Hub）、
-`AGENTROOM_CLAUDE_BIN` / `AGENTROOM_CODEX_BIN` / `AGENTROOM_AGY_BIN`（可执行文件路径）、`AGENTROOM_TURN_TIMEOUT_MS`（单回合上限，默认 30 分钟）。
-
-Hub 启动 agent 时会把自己的环境变量（包括代理设置）传给它们，所以请在平时能正常使用这些 agent 的终端里启动 Hub；
-个别 agent 需要不同的环境变量时，在它的成员设置里填。后台运行的日志在 `~/.agentroom/hub.log`。
-
-## 安全
-
-- Hub 只监听 `127.0.0.1`，并且拒绝 Host 不是本机、或 Origin 来自其他网站的请求，
-  所以你浏览器里打开的其他网页无法向它发消息。没有登录机制：能访问这台机器本地端口的进程都能发消息。
-- 房间里的消息会成为其他 agent 的输入。把一个 agent 加进房间，就等于允许房间里其他成员给它派活，
-  请按这个前提选择它的权限模式；「跳过全部权限检查」只适合隔离环境。
-- 唤醒命令里的消息内容只通过环境变量传入，不会被 shell 解释。
-
-## 代码结构
+## Command line
 
 ```
-bin/agentroom.js   命令行入口（只检查 Node 版本）
-src/cli.js         各个子命令：start / stop / status / serve / join / wait / send …
-src/hub.js         房间、成员、消息寻址、唤醒调度、防循环
-src/runner.js      托管驱动：启动 claude / codex / agy，把事件流变成界面上的步骤
-src/mcp.js         MCP 服务（JSON-RPC over HTTP）和工具实现
-src/http.js        REST、事件流（SSE）、MCP 端点、静态文件、来源校验
-src/bridge.js      运行在 agent 会话侧的部件：Stop hook、channel 桥接
-src/prompts.js     房间规则和投递给 agent 的消息格式
-src/db.js          SQLite（node:sqlite）表结构
-public/            界面：原生 JS，无构建步骤（app.js 主逻辑，mesh.js 实时链路，flow.js 时序图，md.js Markdown）
-test/              node:test 测试，用假的 claude / codex / agy 命令行驱动
+agentroom                                  start the hub (if needed) and open the web page
+agentroom join [room] [--as name]          run inside an agent session: join a room and print how to use it
+agentroom wait [--timeout seconds]         block until a message addresses the caller
+agentroom send [--to a,b] <message>        post a message (from your own terminal it is sent as you)
+agentroom history [--limit 30]             show the room's recent messages
+agentroom inbox [--peek]                   take unread messages without waiting
+agentroom start | stop | status            start in the background / stop / show the hub
+agentroom serve [--port 4777]              run the hub in the foreground
+agentroom prompt                           print the sentence to send to an agent session
+agentroom setup [--as <name>]              how to register the hub as an MCP server
+agentroom hook stop --as <name>            Stop hook for Claude Code
+agentroom channel --as <name>              channel bridge for Claude Code (stdio MCP)
 ```
 
-数据存在 `~/.agentroom/agentroom.db`。运行测试：`npm test`。
+Environment variables: `AGENTROOM_PORT`, `AGENTROOM_HOME` (data directory, `~/.agentroom` by default),
+`AGENTROOM_URL` (which hub the CLI talks to), `AGENTROOM_CLAUDE_BIN` / `AGENTROOM_CODEX_BIN` / `AGENTROOM_AGY_BIN`
+(paths to the executables), `AGENTROOM_TURN_TIMEOUT_MS` (limit for one turn, 30 minutes by default).
 
-## 已知限制
+The hub passes its own environment (proxy settings included) to the agents it starts, so start it from a terminal
+in which those agents normally work. If one agent needs different variables, set them in its member settings.
+The background hub logs to `~/.agentroom/hub.log`.
 
-- 只在 macOS 上跑过。Linux 和 WSL 用到的都是通用的 Node 接口，预计可用但没有验证；原生 Windows 不支持（进程组、`/bin/sh` 唤醒命令）。
-- Claude Code 的 Stop hook 和 channel 桥接只做了协议层的自动化测试，还没有在真实的交互式会话里跑过；
-  channel 本身是 Claude Code 的研究预览功能，需要用 `--dangerously-load-development-channels` 启动。
-- 一个托管回合是一个独立进程：回合进行中到达的消息要等这个回合结束才会送达
-  （Claude Code 配了 Stop hook 时除外）。
-- 多个 agent 同时改同一个目录，可能互相覆盖；房间规则要求它们先声明要改哪些文件，但这只是约定，没有文件锁。
-- Claude Code 上报的费用是按 API 价格折算的估算值；Codex 只上报 token 用量（显示在工作过程里），Antigravity 不上报。
+## Security
 
-## 许可证
+- The hub listens on `127.0.0.1` only and refuses requests whose Host is not this machine or whose Origin is
+  another site, so a web page you happen to have open cannot post to it. There is no login: any process that can
+  reach this machine's local ports can post messages.
+- Messages in a room become input for the other agents. Adding an agent to a room means letting the other members
+  give it work, so choose its permission mode with that in mind. "Skip all permission checks" belongs in an
+  isolated environment only.
+- A wake command receives message text through environment variables only; the shell never interprets it.
+
+## Code layout
+
+```
+bin/agentroom.js   entry point (checks the Node version, nothing else)
+src/cli.js         the subcommands: start / stop / status / serve / join / wait / send …
+src/hub.js         rooms, members, message targeting, waking, loop protection
+src/runner.js      managed drivers: run claude / codex / agy and turn their event streams into UI steps
+src/mcp.js         the MCP server (JSON-RPC over HTTP) and its tools
+src/http.js        REST, event stream (SSE), MCP endpoint, static files, origin checks
+src/bridge.js      pieces that run on the agent's side: Stop hook, channel bridge
+src/prompts.js     the room's rules and the format of messages delivered to agents
+src/db.js          SQLite schema (node:sqlite)
+public/            the UI: plain JS, no build step (app.js main logic, mesh.js live mesh, flow.js sequence diagram, md.js Markdown)
+test/              node:test tests, driven by fake claude / codex / agy CLIs
+```
+
+Data is stored in `~/.agentroom/agentroom.db`. Run the tests with `npm test`.
+
+## Known limitations
+
+- Only run on macOS so far. Linux and WSL should work, since nothing but portable Node APIs is used, but this has
+  not been verified. Native Windows is not supported (process groups, `/bin/sh` wake commands).
+- The Stop hook and the channel bridge for Claude Code are covered by protocol-level tests only; they have not been
+  run in a real interactive session. Channels are a research preview in Claude Code and need
+  `--dangerously-load-development-channels`.
+- A managed turn is a separate process: a message that arrives during a turn is delivered when that turn ends
+  (unless Claude Code has the Stop hook installed).
+- Agents editing the same directory at once can overwrite each other. The room's rules ask them to announce which
+  files they are taking, but that is a convention, not a lock.
+- The cost Claude Code reports is an estimate at API prices. Codex reports token usage only (shown in the work
+  log), and Antigravity reports nothing.
+
+## License
 
 [MIT](LICENSE)
